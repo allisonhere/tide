@@ -63,6 +63,25 @@ func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	if len(m.pluginManager.items) != 1 || !m.pluginManager.items[0].Enabled {
 		t.Fatalf("installed list: %+v", m.pluginManager.items)
 	}
+	exportRoot := t.TempDir()
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
+	m = next.(Model)
+	m.pluginManager.input.SetValue(exportRoot)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if m.pluginManager.mode != "export_review" {
+		t.Fatal("export root review missing")
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	roots, err := database.ListPluginExportRoots(manifest.ID)
+	if err != nil || len(roots) != 1 || roots[0] != exportRoot {
+		t.Fatalf("export roots: %v %v", roots, err)
+	}
 	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
 	m = next.(Model)
 	next, cmd2 = m.Update(cmd())

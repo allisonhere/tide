@@ -36,10 +36,12 @@ Plugins initiate JSON-RPC requests on their stdout. Tide currently implements:
 | `host/storage.put` | `storage` | `{"key":"name","value":"base64-bytes"}` |
 | `host/storage.delete` | `storage` | `{"key":"name"}` |
 | `host/browser.open` | `browser.open` | `{"url":"https://..."}` |
+| `host/export.roots` | `export.write` | `{}` |
+| `host/export.write` | `export.write` | `{"path":"/approved/root/note.md","content":"# Note","mode":"skip"}` |
 
 Article body and summary are omitted unless `articles.content.read` is also granted. Storage is namespaced by the plugin ID. Permission failures use code `-32001`; missing rows use `-32004`; unknown methods use `-32601`; invalid parameters use `-32602`; internal errors use `-32603`; overload uses `-32000`.
 
-The protocol is evolving. Do not rely on unlisted methods. Annotations, export directory mediation, plugin-to-plugin calls, graphics, and configuration are not yet available.
+The protocol is evolving. Do not rely on unlisted methods. Export writes currently support `skip` and `unique` conflict modes under a directory explicitly approved in the Plugin Manager. Overwrite and append require a host-owned per-file confirmation flow and are rejected. Annotations, plugin-to-plugin calls, graphics, and general configuration are not yet available.
 
 Enabled plugins may subscribe to `app.started`, `feed.refreshed`, `article.read_changed`, `article.star_changed`, and `terminal.resized` in their manifest. Tide sends `event/notify` with a host sequence number, type, origin, and data. Queues are bounded and may drop events when a plugin is slow; plugins should resync from host queries. Event delivery is at most once within a process session. Other event names in the target design are not yet emitted.
 

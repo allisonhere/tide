@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,16 +18,17 @@ import (
 )
 
 type pluginManagerState struct {
-	items   []db.PluginInstallation
-	cursor  int
-	mode    string // list, path, review, remove
-	input   textinput.Model
-	path    string
-	pending plugins.Manifest
-	status  string
-	busy    bool
-	frame   plugins.ViewFrame
-	seq     int
+	items      []db.PluginInstallation
+	cursor     int
+	mode       string // list, path, review, remove
+	input      textinput.Model
+	path       string
+	exportPath string
+	pending    plugins.Manifest
+	status     string
+	busy       bool
+	frame      plugins.ViewFrame
+	seq        int
 }
 type pluginManagerMsg struct {
 	op       string
@@ -54,6 +56,26 @@ func (m Model) inspectPluginCmd(path string) tea.Cmd {
 	return func() tea.Msg {
 		manifest, err := plugins.ReadManifest(path)
 		return pluginManagerMsg{op: "inspect", manifest: manifest, path: path, err: err}
+	}
+}
+func (m Model) inspectExportRootCmd(path string) tea.Cmd {
+	return func() tea.Msg {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			var info os.FileInfo
+			info, err = os.Stat(resolved)
+			if err == nil && !info.IsDir() {
+				err = fmt.Errorf("export root must be a directory")
+			}
+		}
+		return pluginManagerMsg{op: "export_inspect", path: resolved, err: err}
+	}
+}
+func (m Model) approveExportRootCmd(id, path string) tea.Cmd {
+	database := m.db
+	return func() tea.Msg {
+		err := database.AddPluginExportRoot(id, path)
+		return pluginManagerMsg{op: "export_approve", err: err}
 	}
 }
 func (m Model) installPluginCmd(path string, manifest plugins.Manifest) tea.Cmd {
@@ -108,8 +130,21 @@ func (m Model) removePluginCmd(p db.PluginInstallation) tea.Cmd {
 }
 func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
 	supervisor := m.pluginSupervisor
+	database := m.db
 	width, height := max(1, m.width-4), max(1, m.height-4)
 	theme := m.styles.Theme.Name
+	articleID := m.contentArticleID
+	if articleID == 0 && len(m.filteredArticles) > 0 && m.articleCursor < len(m.filteredArticles) {
+		articleID = m.filteredArticles[m.articleCursor].ID
+	}
+	selectedText := ""
+	if m.selectionActive() {
+		selectedText = m.contentSelectionText()
+		runes := []rune(selectedText)
+		if len(runes) > 16384 {
+			selectedText = string(runes[:16384])
+		}
+	}
 	return func() tea.Msg {
 		if supervisor == nil {
 			return pluginManagerMsg{op: "view", seq: seq, err: fmt.Errorf("plugin runtime unavailable")}
@@ -121,8 +156,14 @@ func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
 				return pluginManagerMsg{op: "view", seq: seq, err: err}
 			}
 		}
+		if selectedText != "" {
+			grants, err := database.ListPluginPermissions(id)
+			if err != nil || !slices.Contains(grants, "articles.selection.read") {
+				selectedText = ""
+			}
+		}
 		var frame plugins.ViewFrame
-		err := supervisor.Call(ctx, id, "view/render", map[string]any{"width": width, "height": height, "theme": theme}, &frame)
+		err := supervisor.Call(ctx, id, "view/render", map[string]any{"width": width, "height": height, "theme": theme, "article_id": articleID, "selection": selectedText}, &frame)
 		return pluginManagerMsg{op: "view", seq: seq, frame: frame, err: err}
 	}
 }
@@ -154,6 +195,13 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		m.pluginManager.path = msg.path
 		m.pluginManager.mode = "review"
 		m.pluginManager.status = "Review permissions before installing"
+	case "export_inspect":
+		m.pluginManager.exportPath = msg.path
+		m.pluginManager.mode = "export_review"
+		m.pluginManager.status = "Review the directory before granting write access"
+	case "export_approve":
+		m.pluginManager.mode = "list"
+		m.pluginManager.status = "Export directory approved"
 	case "install", "toggle", "remove":
 		m.pluginManager.mode = "list"
 		m.pluginManager.status = msg.op + " complete"
@@ -207,6 +255,33 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		s.input, cmd = s.input.Update(msg)
 		return m, cmd
+	case "export_path":
+		if msg.String() == "esc" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "enter" {
+			path := strings.TrimSpace(s.input.Value())
+			if path == "" {
+				s.status = "Enter an existing directory"
+				return m, nil
+			}
+			s.busy = true
+			return m, m.inspectExportRootCmd(path)
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
+	case "export_review":
+		if msg.String() == "esc" || msg.String() == "n" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "y" && s.cursor < len(s.items) {
+			s.busy = true
+			return m, m.approveExportRootCmd(s.items[s.cursor].ID, s.exportPath)
+		}
+		return m, nil
 	case "review":
 		if msg.String() == "esc" || msg.String() == "n" {
 			s.mode = "list"
@@ -246,6 +321,15 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.input.Focus()
 		s.mode = "path"
 		s.status = "Install from a local plugin directory"
+	case "g":
+		if s.cursor < len(s.items) {
+			s.input = textinput.New()
+			s.input.Placeholder = "/path/to/vault"
+			s.input.Width = max(20, min(60, m.width-8))
+			s.input.Focus()
+			s.mode = "export_path"
+			s.status = "Approve an export directory for " + s.items[s.cursor].ID
+		}
 	case "e", " ":
 		if s.cursor < len(s.items) {
 			s.busy = true
@@ -310,12 +394,16 @@ func (m Model) renderPluginManager() string {
 	switch s.mode {
 	case "path":
 		lines = append(lines, heading.Render("LOCAL DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
+	case "export_path":
+		lines = append(lines, heading.Render("EXPORT DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
+	case "export_review":
+		lines = append(lines, heading.Render("APPROVE EXPORT DIRECTORY?"), s.exportPath, "This plugin can create Markdown files anywhere beneath this directory.", "y approve  ·  n cancel")
 	case "review":
 		lines = append(lines, heading.Render("INSTALL "+s.pending.Name+"  "+s.pending.Version), s.pending.Description, "Author  "+s.pending.Author, "License  "+s.pending.License, "Permissions  "+strings.Join(s.pending.Permissions, ", "), "Native plugins run as your user; permissions only limit Tide API access.", "y approve and install  ·  n cancel")
 	case "remove":
 		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
 	default:
-		lines = append(lines, dim.Render("i install local  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
+		lines = append(lines, dim.Render("i install local  ·  g approve export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
 	}
 	if s.status != "" {
 		lines = append(lines, "", s.status)

@@ -1,0 +1,20 @@
+{
+  "id": "dev.tide.markdown-export",
+  "name": "Markdown Export",
+  "description": "Preview and export articles and saved batches to Markdown",
+  "author": "Tide contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/allisonhere/tide",
+  "version": "0.1.0",
+  "api_range": "1.x",
+  "tide_range": ">=0.1.0",
+  "entrypoints": {
+    "linux/amd64": "bin/markdown-export",
+    "linux/arm64": "bin/markdown-export",
+    "windows/amd64": "bin/markdown-export.exe"
+  },
+  "permissions": ["articles.metadata.read", "articles.content.read", "articles.selection.read", "storage", "export.write"],
+  "capabilities": ["view", "article.action"],
+  "events": [],
+  "ui": [{"id":"export","title":"Markdown Export","mode":"canvas"}]
+}

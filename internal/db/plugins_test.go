@@ -33,6 +33,9 @@ func TestPluginMigrationAndStorage(t *testing.T) {
 	if err := database.PutPluginValue(p.ID, "key", []byte("value")); err != nil {
 		t.Fatal(err)
 	}
+	if err := database.AddPluginExportRoot(p.ID, "/vault"); err != nil {
+		t.Fatal(err)
+	}
 	list, err := database.ListPlugins()
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +63,10 @@ func TestPluginMigrationAndStorage(t *testing.T) {
 	}
 	if _, err := database.GetPluginValue(p.ID, "key"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("data survived removal: %v", err)
+	}
+	roots, err := database.ListPluginExportRoots(p.ID)
+	if err != nil || len(roots) != 0 {
+		t.Fatalf("export roots survived removal: %v %v", roots, err)
 	}
 	if err := database.migrateSchema(); err != nil {
 		t.Fatalf("repeat migration: %v", err)

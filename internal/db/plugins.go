@@ -133,3 +133,27 @@ func (db *DB) DeletePluginValue(id, key string) error {
 	_, err := db.Exec(`DELETE FROM plugin_kv WHERE plugin_id=? AND key=?`, id, key)
 	return err
 }
+func (db *DB) AddPluginExportRoot(id, path string) error {
+	_, err := db.Exec(`INSERT OR IGNORE INTO plugin_export_roots(plugin_id,path) VALUES(?,?)`, id, path)
+	return err
+}
+func (db *DB) ListPluginExportRoots(id string) ([]string, error) {
+	rows, err := db.Query(`SELECT path FROM plugin_export_roots WHERE plugin_id=? ORDER BY path`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out = append(out, path)
+	}
+	return out, rows.Err()
+}
+func (db *DB) RemovePluginExportRoot(id, path string) error {
+	_, err := db.Exec(`DELETE FROM plugin_export_roots WHERE plugin_id=? AND path=?`, id, path)
+	return err
+}

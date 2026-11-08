@@ -42,7 +42,7 @@ func TestHostPermissionBroker(t *testing.T) {
 	if rpcErr != nil {
 		t.Fatal(rpcErr)
 	}
-	article := got.(db.Article)
+	article := got.(HostArticle).Article
 	if article.Content != "" || article.Summary != "" {
 		t.Fatal("content leaked under metadata grant")
 	}
@@ -50,7 +50,7 @@ func TestHostPermissionBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, rpcErr = h.Handler(t.Context(), "host/articles.get", params)
-	if rpcErr != nil || got.(db.Article).Content != "private body" {
+	if rpcErr != nil || got.(HostArticle).Content != "private body" {
 		t.Fatalf("content grant failed: %v %v", got, rpcErr)
 	}
 	if _, rpcErr := h.Handler(t.Context(), "host/storage.put", json.RawMessage(`{"key":"x","value":"dmFsdWU="}`)); rpcErr == nil || rpcErr.Code != -32001 {

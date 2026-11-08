@@ -20,6 +20,10 @@ type Host struct {
 	DB       *db.DB
 	PluginID string
 }
+type HostArticle struct {
+	db.Article
+	FeedTitle string `json:"FeedTitle"`
+}
 
 func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (any, *RPCError) {
 	if h.DB == nil {
@@ -35,6 +39,9 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		Limit   int    `json:"limit"`
 		Offset  int    `json:"offset"`
 		URL     string `json:"url"`
+		Path    string `json:"path"`
+		Content string `json:"content"`
+		Mode    string `json:"mode"`
 	}
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -46,6 +53,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		"host/articles.read": "articles.state.write", "host/articles.star": "articles.state.write",
 		"host/feeds.list": "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
 		"host/browser.open": "browser.open",
+		"host/export.roots": "export.write", "host/export.write": "export.write",
 	}[method]
 	if permission == "" {
 		return nil, &RPCError{Code: -32601, Message: "unknown host method"}
@@ -72,7 +80,8 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 			a.Content = ""
 			a.Summary = ""
 		}
-		return a, nil
+		feed, _ := h.DB.GetFeed(a.FeedID)
+		return HostArticle{Article: a, FeedTitle: feed.Title}, nil
 	case "host/articles.search":
 		if p.Limit <= 0 || p.Limit > 100 {
 			p.Limit = 100
@@ -139,6 +148,12 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		}
 		go cmd.Wait()
 		return nil, nil
+	case "host/export.roots":
+		paths, err := h.DB.ListPluginExportRoots(h.PluginID)
+		return paths, hostError(err)
+	case "host/export.write":
+		result, err := h.WriteExport(p.Path, p.Content, p.Mode)
+		return result, hostError(err)
 	}
 	return nil, &RPCError{Code: -32601, Message: "unknown host method"}
 }
@@ -156,6 +171,9 @@ func hostError(err error) *RPCError {
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return &RPCError{Code: -32004, Message: "not found"}
+	}
+	if errors.Is(err, ErrPermission) {
+		return &RPCError{Code: -32001, Message: "permission denied"}
 	}
 	return &RPCError{Code: -32603, Message: fmt.Sprintf("host operation failed: %v", err)}
 }
