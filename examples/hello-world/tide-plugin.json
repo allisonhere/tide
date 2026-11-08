@@ -1,0 +1,20 @@
+{
+  "id": "dev.tide.hello-world",
+  "name": "Hello World",
+  "description": "A small Tide extension with declarative and canvas views",
+  "author": "Tide contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/allisonhere/tide",
+  "version": "1.0.0",
+  "api_range": "1.x",
+  "tide_range": ">=0.1.0",
+  "entrypoints": {
+    "linux/amd64": "bin/hello-world",
+    "linux/arm64": "bin/hello-world",
+    "windows/amd64": "bin/hello-world.exe"
+  },
+  "permissions": [],
+  "capabilities": ["view"],
+  "events": [],
+  "ui": [{"id":"home","title":"Hello World","mode":"declarative"}]
+}
