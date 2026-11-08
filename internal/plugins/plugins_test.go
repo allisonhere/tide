@@ -30,6 +30,11 @@ func TestManifestValidation(t *testing.T) {
 	if err := m.Validate(); err == nil {
 		t.Fatal("accepted non-domain ID")
 	}
+	m = validManifest()
+	m.Name = "Demo\x1b[31m"
+	if err := m.Validate(); err == nil {
+		t.Fatal("accepted terminal escape in metadata")
+	}
 }
 func TestReadManifestRejectsOversize(t *testing.T) {
 	dir := t.TempDir()

@@ -174,6 +174,14 @@ func (r Registry) Validate() error {
 		if !identifier.MatchString(p.ID) || p.Name == "" || p.Author == "" || p.License == "" || seen[p.ID] {
 			return fmt.Errorf("invalid or duplicate catalog plugin %q", p.ID)
 		}
+		for _, v := range append([]string{p.Name, p.Author, p.License, p.Homepage, p.Category}, p.Keywords...) {
+			if len(v) > 256 || !safeUIString(v) || strings.Contains(v, "\n") {
+				return fmt.Errorf("invalid catalog text for %s", p.ID)
+			}
+		}
+		if len(p.Description) > 4096 || !safeUIString(p.Description) || strings.Contains(p.Description, "\n") {
+			return fmt.Errorf("invalid description for %s", p.ID)
+		}
 		seen[p.ID] = true
 		for _, permission := range p.Permissions {
 			if !knownPermissions[permission] {
@@ -186,6 +194,9 @@ func (r Registry) Validate() error {
 			}
 			if release.TideRange != "" && !validVersionConstraint(release.TideRange) {
 				return fmt.Errorf("invalid Tide range %q", release.TideRange)
+			}
+			if len(release.Changelog) > 16384 || !safeUIString(release.Changelog) {
+				return fmt.Errorf("invalid changelog for %s", p.ID)
 			}
 			for _, artifact := range release.Artifacts {
 				checksum, hexErr := hex.DecodeString(artifact.SHA256)

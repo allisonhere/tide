@@ -831,7 +831,7 @@ func (m Model) renderPluginCatalog() string {
 	}
 	if s.mode == "catalog_review" {
 		p := s.selectedCatalog
-		lines = append(lines, "", heading.Render("INSTALL "+p.Name+"  "+s.selectedRelease.Version), "Artifact  "+s.selectedArtifact.URL, "SHA-256  "+s.selectedArtifact.SHA256, "Changelog  "+s.selectedRelease.Changelog, "Requested permissions  "+strings.Join(p.Permissions, ", "), "Native plugins run as your user; API grants are not an OS sandbox.", "y approve and install  ·  n cancel")
+		lines = append(lines, "", heading.Render("INSTALL "+p.Name+"  "+s.selectedRelease.Version), "Artifact  "+s.selectedArtifact.URL, "SHA-256  "+s.selectedArtifact.SHA256, "Changelog  "+strings.ReplaceAll(s.selectedRelease.Changelog, "\n", "  ↵  "), "Requested permissions  "+strings.Join(p.Permissions, ", "), "Native plugins run as your user; API grants are not an OS sandbox.", "y approve and install  ·  n cancel")
 	} else {
 		lines = append(lines, "", dim.Render("/ search  ·  Enter inspect/install  ·  j/k navigate  ·  Esc installed"))
 	}

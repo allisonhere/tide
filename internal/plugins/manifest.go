@@ -89,6 +89,14 @@ func (m Manifest) Validate() error {
 	if m.Name == "" || m.Author == "" || m.License == "" || m.Description == "" {
 		return errors.New("name, description, author and license are required")
 	}
+	for _, v := range []string{m.Name, m.Author, m.License, m.Homepage} {
+		if len(v) > 256 || !safeUIString(v) || strings.Contains(v, "\n") {
+			return errors.New("invalid plugin metadata text")
+		}
+	}
+	if len(m.Description) > 4096 || !safeUIString(m.Description) || strings.Contains(m.Description, "\n") {
+		return errors.New("invalid plugin description")
+	}
 	if !semver.MatchString(m.Version) {
 		return fmt.Errorf("invalid semantic version %q", m.Version)
 	}
@@ -126,6 +134,9 @@ func (m Manifest) Validate() error {
 	for _, u := range m.UI {
 		if u.ID == "" || (u.Mode != "declarative" && u.Mode != "canvas") {
 			return fmt.Errorf("invalid UI contribution %q", u.ID)
+		}
+		if len(u.ID) > 128 || len(u.Title) > 256 || !safeUIString(u.ID) || !safeUIString(u.Title) || strings.ContainsAny(u.ID+u.Title, "\n") {
+			return errors.New("invalid UI contribution text")
 		}
 	}
 	return nil

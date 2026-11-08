@@ -61,3 +61,9 @@ func TestTideVersionCompatibility(t *testing.T) {
 		}
 	}
 }
+func TestRegistryRejectsTerminalControls(t *testing.T) {
+	r := Registry{Version: 1, Plugins: []CatalogPlugin{{ID: "dev.example.demo", Name: "Demo\x1b[31m", Author: "Ada", License: "MIT"}}}
+	if err := r.Validate(); err == nil {
+		t.Fatal("accepted terminal escape in registry")
+	}
+}

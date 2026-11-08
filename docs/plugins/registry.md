@@ -2,6 +2,8 @@
 
 Tide reads a JSON registry from the URL configured in Plugin Manager (`P`, then `u`). The URL must use HTTPS, except for loopback development servers. Tide does not ship a registry URL until an official catalog is published. A registry's `official` flag is a claim made by that registry, not a signature or independent verification.
 
+Registry metadata is treated as untrusted input. Tide rejects terminal control characters and caps text lengths before showing names, descriptions, and changelogs in the manager. Published artifacts still require checksum verification and package permission review.
+
 The version 1 document is `{ "version": 1, "plugins": [...] }`. Each plugin entry contains `id`, `name`, `description`, `author`, `license`, `homepage`, `category`, `keywords`, `official`, `permissions`, and `releases`. Each release contains semantic `version`, `tide_range`, `api_range`, `changelog`, and `artifacts`. Each artifact contains `platform` (`linux/amd64`, `windows/amd64`, etc.), `url`, and a 64-character hexadecimal `sha256`. Optional `signature` and `public_key` fields are reserved. Tide currently refuses signed entries because signature verification is not implemented.
 
 ```json
