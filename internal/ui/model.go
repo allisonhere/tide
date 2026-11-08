@@ -378,6 +378,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		if m.pluginSupervisor != nil {
+			m.pluginSupervisor.Publish("terminal.resized", map[string]int{"width": msg.Width, "height": msg.Height}, "host")
+		}
 		m.refreshImageCellSize()
 		m.ensureArticleCursorVisible()
 		m.viewport = viewport.New(m.contentBodyWidth(), m.contentBodyHeight())
@@ -701,6 +704,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if stored.URLUpdatedTo != "" {
 			m.setStatus(fmt.Sprintf("feed URL updated to %s", stored.URLUpdatedTo), false)
 		}
+		if err == nil && m.pluginSupervisor != nil {
+			m.pluginSupervisor.Publish("feed.refreshed", map[string]any{"feed_id": msg.FeedID, "new": stored.New}, "host")
+		}
 		if m.selectionIncludesFeed(msg.FeedID) {
 			// A merged list reloads under the reader as each of its feeds
 			// refreshes, so keep the cursor on the article being read.
@@ -840,6 +846,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus(fmt.Sprintf("mark read failed: %v", msg.Err), true)
 			return m, m.clearStatusCmd()
 		}
+		if m.pluginSupervisor != nil {
+			m.pluginSupervisor.Publish("article.read_changed", map[string]any{"article_id": msg.ArticleID, "read": msg.Read}, "host")
+		}
 
 		for i := range m.articles {
 			if m.articles[i].ID == msg.ArticleID {
@@ -887,6 +896,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// failure must not be mistaken for one of those.
 			m.setStatus(fmt.Sprintf("could not star article: %v", msg.Err), true)
 			return m, m.clearStatusCmd()
+		}
+		if m.pluginSupervisor != nil {
+			m.pluginSupervisor.Publish("article.star_changed", map[string]any{"article_id": msg.ArticleID, "starred": msg.Starred}, "host")
 		}
 		if msg.WasStarred != msg.Starred {
 			if msg.Starred {

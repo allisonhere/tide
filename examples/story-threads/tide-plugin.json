@@ -1,0 +1,20 @@
+{
+  "id": "dev.tide.story-threads",
+  "name": "Story Threads",
+  "description": "Group related articles into offline story timelines",
+  "author": "Tide contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/allisonhere/tide",
+  "version": "0.1.0",
+  "api_range": "1.x",
+  "tide_range": ">=0.1.0",
+  "entrypoints": {
+    "linux/amd64": "bin/story-threads",
+    "linux/arm64": "bin/story-threads",
+    "windows/amd64": "bin/story-threads.exe"
+  },
+  "permissions": ["articles.metadata.read", "articles.content.read", "storage", "browser.open"],
+  "capabilities": ["view", "article.grouping"],
+  "events": ["feed.refreshed"],
+  "ui": [{"id":"threads","title":"Story Threads","mode":"canvas"}]
+}

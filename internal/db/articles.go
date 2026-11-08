@@ -12,6 +12,28 @@ func (db *DB) GetArticleByID(id int64) (Article, error) {
 	}
 	return scanArticle(db.QueryRow(`SELECT `+articleColumns+` FROM articles WHERE id=?`, id))
 }
+func (db *DB) ListRecentArticles(limit, offset int) ([]Article, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := db.Query(`SELECT `+articleColumns+` FROM articles ORDER BY published_at DESC,id DESC LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Article
+	for rows.Next() {
+		a, err := scanArticle(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
 
 type Article struct {
 	ID          int64

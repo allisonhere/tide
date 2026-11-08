@@ -28,6 +28,7 @@ Plugins initiate JSON-RPC requests on their stdout. Tide currently implements:
 |---|---|---|
 | `host/articles.get` | `articles.metadata.read` | `{"id":123}` |
 | `host/articles.search` | `articles.metadata.read` | `{"query":"term","limit":20}` |
+| `host/articles.list` | `articles.metadata.read` | `{"limit":500,"offset":0}` |
 | `host/articles.read` | `articles.state.write` | `{"id":123,"read":true}` |
 | `host/articles.star` | `articles.state.write` | `{"id":123,"starred":true}` |
 | `host/feeds.list` | `feeds.read` | `{}` |
@@ -38,7 +39,9 @@ Plugins initiate JSON-RPC requests on their stdout. Tide currently implements:
 
 Article body and summary are omitted unless `articles.content.read` is also granted. Storage is namespaced by the plugin ID. Permission failures use code `-32001`; missing rows use `-32004`; unknown methods use `-32601`; invalid parameters use `-32602`; internal errors use `-32603`; overload uses `-32000`.
 
-The protocol is evolving. Do not rely on unlisted methods. Events, annotations, export directory mediation, plugin-to-plugin calls, graphics, and configuration are not yet available.
+The protocol is evolving. Do not rely on unlisted methods. Annotations, export directory mediation, plugin-to-plugin calls, graphics, and configuration are not yet available.
+
+Enabled plugins may subscribe to `app.started`, `feed.refreshed`, `article.read_changed`, `article.star_changed`, and `terminal.resized` in their manifest. Tide sends `event/notify` with a host sequence number, type, origin, and data. Queues are bounded and may drop events when a plugin is slow; plugins should resync from host queries. Event delivery is at most once within a process session. Other event names in the target design are not yet emitted.
 
 ## Manifest and local development
 

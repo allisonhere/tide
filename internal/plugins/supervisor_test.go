@@ -1,12 +1,63 @@
 package plugins
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/allisonhere/tide/internal/db"
 )
+
+func TestSupervisorRoutesSubscribedEventWithoutRestart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	dir, m := scriptPlugin(t, "while IFS= read -r request; do case \"$request\" in *'event/notify'*) printf '%s\\n' \"$request\" >> events.log; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null}';; esac; done\n")
+	m.Events = []string{"feed.refreshed"}
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeInstallStore{items: []db.PluginInstallation{{ID: m.ID, Path: dir, Enabled: true}}}
+	s := NewSupervisor(f, time.Second)
+	defer s.Close()
+	if err := s.StartEnabled(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(2 * time.Second)
+	for {
+		state := s.States()
+		if len(state) == 1 && state[0].Status == "running" {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("not running: %+v", state)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	s.Publish("feed.refreshed", map[string]int{"feed_id": 1}, "host")
+	for {
+		data, err := os.ReadFile(filepath.Join(dir, "events.log"))
+		if err == nil && strings.Contains(string(data), "feed.refreshed") {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("event not delivered")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	state := s.States()
+	if len(state) != 1 || state[0].Restarts != 0 {
+		t.Fatalf("event restarted process: %+v", state)
+	}
+}
 
 type fakeInstallStore struct {
 	mu     sync.Mutex

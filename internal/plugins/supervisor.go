@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/allisonhere/tide/internal/db"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,10 +27,18 @@ type RunningState struct {
 }
 
 type supervised struct {
-	state   RunningState
-	process *Process
-	cancel  context.CancelFunc
-	done    chan struct{}
+	state         RunningState
+	process       *Process
+	cancel        context.CancelFunc
+	done          chan struct{}
+	events        chan eventEnvelope
+	subscriptions map[string]bool
+}
+type eventEnvelope struct {
+	Sequence uint64 `json:"sequence"`
+	Type     string `json:"type"`
+	Origin   string `json:"origin"`
+	Data     any    `json:"data"`
 }
 
 // Supervisor runs enabled plugins in independent goroutines. Three crashes in
@@ -42,6 +51,7 @@ type Supervisor struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	startupTimeout time.Duration
+	eventSeq       atomic.Uint64
 }
 
 func NewSupervisor(store InstallationStore, startupTimeout time.Duration) *Supervisor {
@@ -75,7 +85,7 @@ func (s *Supervisor) Start(item db.PluginInstallation) {
 		existing.cancel()
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	slot := &supervised{state: RunningState{ID: item.ID, Status: "starting"}, cancel: cancel, done: make(chan struct{})}
+	slot := &supervised{state: RunningState{ID: item.ID, Status: "starting"}, cancel: cancel, done: make(chan struct{}), events: make(chan eventEnvelope, 32)}
 	s.plugins[item.ID] = slot
 	s.wg.Add(1)
 	s.mu.Unlock()
@@ -102,14 +112,29 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 			p, err = StartWithHandler(ctx, item.Path, manifest, s.startupTimeout, handler)
 		}
 		if err == nil {
+			s.mu.Lock()
+			slot.subscriptions = map[string]bool{}
+			for _, event := range manifest.Events {
+				slot.subscriptions[event] = true
+			}
+			s.mu.Unlock()
 			s.setState(item.ID, slot, "running", p, crashes, nil)
-			select {
-			case <-ctx.Done():
-				_ = p.Close()
-				s.setState(item.ID, slot, "stopped", nil, crashes, nil)
-				return
-			case <-p.Done():
-				err = p.Error()
+			s.enqueue(slot, eventEnvelope{Sequence: s.eventSeq.Add(1), Type: "app.started", Origin: "host"})
+		running:
+			for {
+				select {
+				case event := <-slot.events:
+					callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+					_ = p.Call(callCtx, "event/notify", event, nil)
+					cancel()
+				case <-ctx.Done():
+					_ = p.Close()
+					s.setState(item.ID, slot, "stopped", nil, crashes, nil)
+					return
+				case <-p.Done():
+					err = p.Error()
+					break running
+				}
 			}
 		}
 		if ctx.Err() != nil {
@@ -133,6 +158,30 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 		case <-ctx.Done():
 			s.setState(item.ID, slot, "stopped", nil, crashes, nil)
 			return
+		}
+	}
+}
+func (s *Supervisor) enqueue(slot *supervised, event eventEnvelope) {
+	if !slot.subscriptions[event.Type] {
+		return
+	}
+	select {
+	case slot.events <- event:
+	default:
+	}
+}
+
+// Publish queues a host event without waiting for any plugin or touching the UI loop.
+func (s *Supervisor) Publish(eventType string, data any, origin string) {
+	if origin == "" {
+		origin = "host"
+	}
+	event := eventEnvelope{Sequence: s.eventSeq.Add(1), Type: eventType, Origin: origin, Data: data}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, slot := range s.plugins {
+		if slot.state.Status == "running" {
+			s.enqueue(slot, event)
 		}
 	}
 }

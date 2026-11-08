@@ -33,6 +33,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		Starred bool   `json:"starred"`
 		Query   string `json:"query"`
 		Limit   int    `json:"limit"`
+		Offset  int    `json:"offset"`
 		URL     string `json:"url"`
 	}
 	if len(raw) > 0 && string(raw) != "null" {
@@ -41,7 +42,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		}
 	}
 	permission := map[string]string{
-		"host/articles.get": "articles.metadata.read", "host/articles.search": "articles.metadata.read",
+		"host/articles.get": "articles.metadata.read", "host/articles.search": "articles.metadata.read", "host/articles.list": "articles.metadata.read",
 		"host/articles.read": "articles.state.write", "host/articles.star": "articles.state.write",
 		"host/feeds.list": "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
 		"host/browser.open": "browser.open",
@@ -77,6 +78,18 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 			p.Limit = 100
 		}
 		items, err := h.DB.SearchArticles(p.Query, false, p.Limit)
+		if err != nil {
+			return nil, hostError(err)
+		}
+		if !hasGrant(grants, "articles.content.read") {
+			for i := range items {
+				items[i].Content = ""
+				items[i].Summary = ""
+			}
+		}
+		return items, nil
+	case "host/articles.list":
+		items, err := h.DB.ListRecentArticles(p.Limit, p.Offset)
 		if err != nil {
 			return nil, hostError(err)
 		}
