@@ -1,0 +1,163 @@
+package plugins
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/allisonhere/tide/internal/db"
+)
+
+type InstallStore interface {
+	InstallPlugin(db.PluginInstallation, []string) error
+}
+type Installer struct {
+	Root  string
+	Store InstallStore
+}
+type Approval struct {
+	Confirmed   bool
+	Permissions []string
+}
+
+// InstallDirectory makes a managed copy of a reviewed local package. It never
+// executes source scripts or follows symlinks. The manager must gather approval.
+func (i Installer) InstallDirectory(source string, approval Approval) (db.PluginInstallation, error) {
+	var zero db.PluginInstallation
+	if !approval.Confirmed {
+		return zero, errors.New("installation requires explicit approval")
+	}
+	manifest, err := ReadManifest(source)
+	if err != nil {
+		return zero, err
+	}
+	if !samePermissions(manifest.Permissions, approval.Permissions) {
+		return zero, errors.New("approved permissions differ from manifest")
+	}
+	entry, ok := manifest.Entrypoints[runtime.GOOS+"/"+runtime.GOARCH]
+	if !ok {
+		return zero, fmt.Errorf("no artifact for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	if i.Store == nil || i.Root == "" {
+		return zero, errors.New("installer not configured")
+	}
+	parent := filepath.Join(i.Root, manifest.ID)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return zero, err
+	}
+	stage, err := os.MkdirTemp(parent, ".stage-")
+	if err != nil {
+		return zero, err
+	}
+	defer os.RemoveAll(stage)
+	if err := copyPackage(source, stage); err != nil {
+		return zero, err
+	}
+	if _, err := ReadManifest(stage); err != nil {
+		return zero, err
+	}
+	st, err := os.Stat(filepath.Join(stage, entry))
+	if err != nil {
+		return zero, err
+	}
+	if st.IsDir() || (runtime.GOOS != "windows" && st.Mode()&0111 == 0) {
+		return zero, errors.New("entrypoint is not executable")
+	}
+	target := filepath.Join(parent, manifest.Version)
+	if _, err := os.Stat(target); err == nil {
+		return zero, errors.New("plugin version already installed")
+	} else if !os.IsNotExist(err) {
+		return zero, err
+	}
+	if err := os.Rename(stage, target); err != nil {
+		return zero, err
+	}
+	install := db.PluginInstallation{ID: manifest.ID, Version: manifest.Version, Path: target, Enabled: true, InstalledAt: time.Now()}
+	if err := i.Store.InstallPlugin(install, approval.Permissions); err != nil {
+		_ = os.RemoveAll(target)
+		return zero, err
+	}
+	return install, nil
+}
+func samePermissions(want, got []string) bool {
+	if len(want) != len(got) {
+		return false
+	}
+	count := map[string]int{}
+	for _, p := range want {
+		count[p]++
+	}
+	for _, p := range got {
+		count[p]--
+	}
+	for _, n := range count {
+		if n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func copyPackage(source, dest string) error {
+	root, err := filepath.Abs(source)
+	if err != nil {
+		return err
+	}
+	count := 0
+	var total int64
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == root {
+			return nil
+		}
+		count++
+		if count > 1000 {
+			return errors.New("package has too many files")
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return errors.New("package contains symlink")
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return errors.New("package path escapes root")
+		}
+		out := filepath.Join(dest, rel)
+		if d.IsDir() {
+			return os.Mkdir(out, 0700)
+		}
+		if !d.Type().IsRegular() {
+			return errors.New("package contains special file")
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		if total > 100<<20 {
+			return errors.New("package exceeds 100 MiB")
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm()&0700)
+		if err != nil {
+			_ = in.Close()
+			return err
+		}
+		_, copyErr := io.Copy(file, in)
+		_ = in.Close()
+		closeErr := file.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+}

@@ -44,6 +44,33 @@ func (db *DB) SavePlugin(p PluginInstallation) error {
 	_, err := db.Exec(`INSERT INTO plugin_installations(id,version,path,enabled,installed_at,last_error) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,path=excluded.path,enabled=excluded.enabled,installed_at=excluded.installed_at,last_error=excluded.last_error`, p.ID, p.Version, p.Path, p.Enabled, p.InstalledAt.Unix(), p.LastError)
 	return err
 }
+
+// InstallPlugin atomically swaps the active package record and its reviewed grants.
+func (db *DB) InstallPlugin(p PluginInstallation, permissions []string) error {
+	if p.ID == "" || p.Version == "" || p.Path == "" {
+		return errors.New("plugin ID, version and path required")
+	}
+	if p.InstalledAt.IsZero() {
+		p.InstalledAt = time.Now()
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO plugin_installations(id,version,path,enabled,installed_at,last_error) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,path=excluded.path,enabled=excluded.enabled,installed_at=excluded.installed_at,last_error=excluded.last_error`, p.ID, p.Version, p.Path, p.Enabled, p.InstalledAt.Unix(), p.LastError); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM plugin_grants WHERE plugin_id=?`, p.ID); err != nil {
+		return err
+	}
+	for _, permission := range permissions {
+		if _, err := tx.Exec(`INSERT INTO plugin_grants(plugin_id,permission) VALUES(?,?)`, p.ID, permission); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 func (db *DB) SetPluginEnabled(id string, enabled bool) error {
 	r, err := db.Exec(`UPDATE plugin_installations SET enabled=? WHERE id=?`, enabled, id)
 	if err != nil {
