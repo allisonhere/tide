@@ -15,6 +15,10 @@ type Config struct {
 	Updates UpdatesConfig `toml:"updates"`
 	AI      AIConfig      `toml:"ai"`
 	Source  SourceConfig  `toml:"source"`
+	Plugins PluginsConfig `toml:"plugins"`
+}
+type PluginsConfig struct {
+	RegistryURL string `toml:"registry_url"`
 }
 
 // RetroTerminalTweak holds optional #rrggbb overrides for vt52 / vt100 built-in themes (empty = default palette).

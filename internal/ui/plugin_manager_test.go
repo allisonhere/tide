@@ -2,6 +2,8 @@ package ui
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +15,42 @@ import (
 	"github.com/allisonhere/tide/internal/plugins"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func TestPluginManagerCatalogKeys(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"dev.example.demo","name":"Demo","author":"Ada","license":"MIT","category":"News","keywords":["reader"],"permissions":[],"releases":[]}]}`))
+	}))
+	defer server.Close()
+	m := NewModel(database, config.DefaultConfig(), "v1.0.0", false)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("u")})
+	m = next.(Model)
+	m.pluginManager.input.SetValue(server.URL)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if m.pluginManager.mode != "catalog" || !strings.Contains(m.View(), "Demo") {
+		t.Fatalf("catalog not displayed: %s", m.View())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/")})
+	m = next.(Model)
+	m.pluginManager.input.SetValue("missing")
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if !strings.Contains(m.View(), "No matching plugins") {
+		t.Fatal("catalog search failed")
+	}
+}
 
 func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

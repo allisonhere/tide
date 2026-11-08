@@ -13,22 +13,29 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/allisonhere/tide/internal/config"
 	"github.com/allisonhere/tide/internal/db"
 	"github.com/allisonhere/tide/internal/plugins"
 )
 
 type pluginManagerState struct {
-	items      []db.PluginInstallation
-	cursor     int
-	mode       string // list, path, review, remove
-	input      textinput.Model
-	path       string
-	exportPath string
-	pending    plugins.Manifest
-	status     string
-	busy       bool
-	frame      plugins.ViewFrame
-	seq        int
+	items            []db.PluginInstallation
+	cursor           int
+	mode             string // list, path, review, remove
+	input            textinput.Model
+	path             string
+	exportPath       string
+	pending          plugins.Manifest
+	status           string
+	busy             bool
+	frame            plugins.ViewFrame
+	seq              int
+	catalog          plugins.Registry
+	catalogCursor    int
+	query            string
+	selectedRelease  plugins.CatalogRelease
+	selectedArtifact plugins.Artifact
+	selectedCatalog  plugins.CatalogPlugin
 }
 type pluginManagerMsg struct {
 	op       string
@@ -38,6 +45,7 @@ type pluginManagerMsg struct {
 	err      error
 	frame    plugins.ViewFrame
 	seq      int
+	catalog  plugins.Registry
 }
 
 func (m *Model) SetPluginRuntime(s *plugins.Supervisor, i plugins.Installer) {
@@ -50,6 +58,43 @@ func (m Model) loadPluginsCmd() tea.Cmd {
 	return func() tea.Msg {
 		items, err := database.ListPlugins()
 		return pluginManagerMsg{op: "list", items: items, err: err}
+	}
+}
+func (m Model) fetchPluginCatalogCmd(rawURL string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		catalog, err := plugins.FetchRegistry(ctx, rawURL)
+		return pluginManagerMsg{op: "catalog", catalog: catalog, err: err}
+	}
+}
+func (m Model) inspectGitHubPluginCmd(rawURL string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		plugin, err := plugins.ResolveGitHubPlugin(ctx, rawURL)
+		return pluginManagerMsg{op: "github", catalog: plugins.Registry{Version: 1, Plugins: []plugins.CatalogPlugin{plugin}}, err: err}
+	}
+}
+func (m Model) saveRegistryAndFetchCmd() tea.Cmd {
+	cfg := m.cfg
+	return func() tea.Msg {
+		if err := config.Save(cfg); err != nil {
+			return pluginManagerMsg{op: "catalog", err: err}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		catalog, err := plugins.FetchRegistry(ctx, cfg.Plugins.RegistryURL)
+		return pluginManagerMsg{op: "catalog", catalog: catalog, err: err}
+	}
+}
+func (m Model) installCatalogPluginCmd(selected plugins.CatalogPlugin, release plugins.CatalogRelease, artifact plugins.Artifact) tea.Cmd {
+	installer := m.pluginInstaller
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		_, err := installer.InstallArtifact(ctx, artifact, selected.ID, release.Version, plugins.Approval{Confirmed: true, Permissions: selected.Permissions})
+		return pluginManagerMsg{op: "install", err: err}
 	}
 }
 func (m Model) inspectPluginCmd(path string) tea.Cmd {
@@ -174,6 +219,24 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		return m, nil
 	}
 	switch msg.op {
+	case "catalog":
+		m.pluginManager.catalog = msg.catalog
+		m.pluginManager.catalogCursor = 0
+		m.pluginManager.mode = "catalog"
+		m.pluginManager.status = fmt.Sprintf("%d plugins in registry", len(msg.catalog.Plugins))
+	case "github":
+		p := msg.catalog.Plugins[0]
+		release, artifact, ok := p.CompatibleArtifact()
+		if !ok {
+			m.pluginManager.status = "No compatible GitHub release artifact"
+			return m, nil
+		}
+		m.pluginManager.catalog = msg.catalog
+		m.pluginManager.selectedCatalog = p
+		m.pluginManager.selectedRelease = release
+		m.pluginManager.selectedArtifact = artifact
+		m.pluginManager.mode = "catalog_review"
+		m.pluginManager.status = "Review this GitHub release before installation"
 	case "view":
 		if msg.seq != m.pluginManager.seq {
 			return m, nil
@@ -255,6 +318,94 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		s.input, cmd = s.input.Update(msg)
 		return m, cmd
+	case "registry_url":
+		if msg.String() == "esc" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "enter" {
+			rawURL := strings.TrimSpace(s.input.Value())
+			if rawURL == "" {
+				s.status = "Enter a registry URL"
+				return m, nil
+			}
+			m.cfg.Plugins.RegistryURL = rawURL
+			s.busy = true
+			return m, m.saveRegistryAndFetchCmd()
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
+	case "github_url":
+		if msg.String() == "esc" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "enter" {
+			s.busy = true
+			return m, m.inspectGitHubPluginCmd(strings.TrimSpace(s.input.Value()))
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
+	case "catalog_search":
+		if msg.String() == "esc" {
+			s.mode = "catalog"
+			return m, nil
+		}
+		if msg.String() == "enter" {
+			s.query = strings.TrimSpace(s.input.Value())
+			s.catalogCursor = 0
+			s.mode = "catalog"
+			return m, nil
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
+	case "catalog_review":
+		if msg.String() == "esc" || msg.String() == "n" {
+			s.mode = "catalog"
+			return m, nil
+		}
+		if msg.String() == "y" {
+			s.busy = true
+			return m, m.installCatalogPluginCmd(s.selectedCatalog, s.selectedRelease, s.selectedArtifact)
+		}
+		return m, nil
+	case "catalog":
+		matches := plugins.SearchCatalog(s.catalog, s.query)
+		switch msg.String() {
+		case "esc":
+			s.mode = "list"
+		case "j", "down":
+			if s.catalogCursor < len(matches)-1 {
+				s.catalogCursor++
+			}
+		case "k", "up":
+			if s.catalogCursor > 0 {
+				s.catalogCursor--
+			}
+		case "/":
+			s.input = textinput.New()
+			s.input.Placeholder = "Search plugins"
+			s.input.SetValue(s.query)
+			s.input.Focus()
+			s.mode = "catalog_search"
+		case "enter":
+			if s.catalogCursor < len(matches) {
+				selected := matches[s.catalogCursor]
+				release, artifact, ok := selected.CompatibleArtifact()
+				if !ok {
+					s.status = "No compatible artifact for this platform/API"
+				} else {
+					s.selectedCatalog = selected
+					s.selectedRelease = release
+					s.selectedArtifact = artifact
+					s.mode = "catalog_review"
+				}
+			}
+		}
+		return m, nil
 	case "export_path":
 		if msg.String() == "esc" {
 			s.mode = "list"
@@ -321,6 +472,26 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.input.Focus()
 		s.mode = "path"
 		s.status = "Install from a local plugin directory"
+	case "c":
+		if m.cfg.Plugins.RegistryURL == "" {
+			s.status = "Set a registry URL with u"
+			return m, nil
+		}
+		s.busy = true
+		return m, m.fetchPluginCatalogCmd(m.cfg.Plugins.RegistryURL)
+	case "u":
+		s.input = textinput.New()
+		s.input.Placeholder = "https://registry.example/plugins.json"
+		s.input.SetValue(m.cfg.Plugins.RegistryURL)
+		s.input.Focus()
+		s.mode = "registry_url"
+		s.status = "Registry URL"
+	case "h":
+		s.input = textinput.New()
+		s.input.Placeholder = "https://github.com/owner/repository"
+		s.input.Focus()
+		s.mode = "github_url"
+		s.status = "Inspect a published GitHub plugin release"
 	case "g":
 		if s.cursor < len(s.items) {
 			s.input = textinput.New()
@@ -357,6 +528,9 @@ func (m Model) renderPluginManager() string {
 	if s.mode == "view" {
 		return m.renderPluginView()
 	}
+	if strings.HasPrefix(s.mode, "catalog") {
+		return m.renderPluginCatalog()
+	}
 	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
 	if accent == "" {
 		accent = fg
@@ -364,7 +538,7 @@ func (m Model) renderPluginManager() string {
 	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
 	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
 	var lines []string
-	lines = append(lines, heading.Render("TIDE  /  PLUGINS"), dim.Render("Installed   ·   Discover and updates coming later"), "")
+	lines = append(lines, heading.Render("TIDE  /  PLUGINS"), dim.Render("Installed   ·   c discover  ·   h GitHub  ·   u registry URL"), "")
 	if len(s.items) == 0 {
 		lines = append(lines, "No plugins installed.", "")
 	}
@@ -394,6 +568,10 @@ func (m Model) renderPluginManager() string {
 	switch s.mode {
 	case "path":
 		lines = append(lines, heading.Render("LOCAL DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
+	case "registry_url":
+		lines = append(lines, heading.Render("REGISTRY URL"), s.input.View(), "Enter save and browse  ·  Esc cancel")
+	case "github_url":
+		lines = append(lines, heading.Render("GITHUB REPOSITORY"), s.input.View(), "Enter inspect published release  ·  Esc cancel")
 	case "export_path":
 		lines = append(lines, heading.Render("EXPORT DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
 	case "export_review":
@@ -403,7 +581,7 @@ func (m Model) renderPluginManager() string {
 	case "remove":
 		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
 	default:
-		lines = append(lines, dim.Render("i install local  ·  g approve export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
+		lines = append(lines, dim.Render("c discover  ·  h GitHub  ·  u registry  ·  i local  ·  g export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
 	}
 	if s.status != "" {
 		lines = append(lines, "", s.status)
@@ -413,6 +591,63 @@ func (m Model) renderPluginManager() string {
 	}
 	content := strings.Join(lines, "\n")
 	content = clampView(content, max(1, m.width-4), max(1, m.height-2), bg)
+	return lipgloss.NewStyle().Width(max(1, m.width-4)).Height(max(1, m.height-2)).Background(bg).Foreground(fg).Padding(1, 2).Render(content)
+}
+func (m Model) renderPluginCatalog() string {
+	s := m.pluginManager
+	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
+	if accent == "" {
+		accent = fg
+	}
+	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
+	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
+	lines := []string{heading.Render("TIDE  /  DISCOVER"), dim.Render("Registry  " + m.cfg.Plugins.RegistryURL), ""}
+	if s.mode == "catalog_search" {
+		lines = append(lines, "Search: "+s.input.View(), "")
+	} else {
+		lines = append(lines, "Search: "+s.query, "")
+	}
+	matches := plugins.SearchCatalog(s.catalog, s.query)
+	if len(matches) == 0 {
+		lines = append(lines, "No matching plugins")
+	}
+	for idx, p := range matches {
+		prefix := "  "
+		if idx == s.catalogCursor {
+			prefix = "› "
+		}
+		trust := "community"
+		if p.Official {
+			trust = "official (registry)"
+		}
+		release, _, compatible := p.CompatibleArtifact()
+		version := "—"
+		if compatible {
+			version = release.Version
+		}
+		row := fmt.Sprintf("%s%-28s  %-10s  %-20s  %s", prefix, p.Name, version, p.Category, trust)
+		if idx == s.catalogCursor {
+			row = heading.Render(row)
+		}
+		lines = append(lines, row)
+	}
+	if s.catalogCursor < len(matches) {
+		p := matches[s.catalogCursor]
+		lines = append(lines, "", heading.Render(p.Name), p.Description, "Author  "+p.Author+"   License  "+p.License, "Permissions  "+strings.Join(p.Permissions, ", "))
+	}
+	if s.mode == "catalog_review" {
+		p := s.selectedCatalog
+		lines = append(lines, "", heading.Render("INSTALL "+p.Name+"  "+s.selectedRelease.Version), "Artifact  "+s.selectedArtifact.URL, "SHA-256  "+s.selectedArtifact.SHA256, "Changelog  "+s.selectedRelease.Changelog, "Requested permissions  "+strings.Join(p.Permissions, ", "), "Native plugins run as your user; API grants are not an OS sandbox.", "y approve and install  ·  n cancel")
+	} else {
+		lines = append(lines, "", dim.Render("/ search  ·  Enter inspect/install  ·  j/k navigate  ·  Esc installed"))
+	}
+	if s.status != "" {
+		lines = append(lines, "", s.status)
+	}
+	if s.busy {
+		lines = append(lines, "Working…")
+	}
+	content := clampView(strings.Join(lines, "\n"), max(1, m.width-4), max(1, m.height-2), bg)
 	return lipgloss.NewStyle().Width(max(1, m.width-4)).Height(max(1, m.height-2)).Background(bg).Foreground(fg).Padding(1, 2).Render(content)
 }
 func (m Model) renderPluginView() string {
