@@ -92,7 +92,7 @@ func run() (code int, restartExec string) {
 	model := ui.NewModel(database, cfg, resolvedVersion(), previewManualUpdate)
 	pluginRoot, err := plugins.DefaultRoot()
 	if err == nil {
-		model.SetPluginRuntime(pluginSupervisor, plugins.Installer{Root: pluginRoot, Store: database})
+		model.SetPluginRuntime(pluginSupervisor, plugins.Installer{Root: pluginRoot, Store: database, TideVersion: version})
 	}
 
 	// Article images: detect terminal graphics support once, before Bubble Tea

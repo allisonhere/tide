@@ -118,6 +118,38 @@ func TestPluginManagerCatalogKeys(t *testing.T) {
 	}
 }
 
+func TestPluginManagerUpdatesView(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := database.SavePlugin(db.PluginInstallation{ID: "dev.example.demo", Version: "1.0.0", Path: t.TempDir(), Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"version":1,"plugins":[{"id":"dev.example.demo","name":"Demo","author":"Ada","license":"MIT","releases":[{"version":"1.2.0","api_range":"1.x","tide_range":">=1.0.0","artifacts":[{"platform":"` + runtime.GOOS + `/` + runtime.GOARCH + `","url":"https://example.com/demo.zip","sha256":"` + strings.Repeat("a", 64) + `"}]}]}]}`))
+	}))
+	defer server.Close()
+	cfg := config.DefaultConfig()
+	cfg.Plugins.RegistryURL = server.URL
+	m := NewModel(database, cfg, "v1.3.6", false)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("U")})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if !m.pluginManager.updatesOnly || !strings.Contains(m.View(), "UPDATES") || !strings.Contains(m.View(), "1.2.0") {
+		t.Fatalf("updates view: %s", m.View())
+	}
+}
+
 func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	database, err := db.Open()

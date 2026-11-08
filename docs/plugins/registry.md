@@ -42,3 +42,5 @@ GitHub installation (`P`, then `h`) accepts a `https://github.com/owner/reposito
 Native plugins execute with the user's OS account. Host API permissions limit Tide-mediated operations but do not sandbox the executable's own filesystem or network access. Install only code you trust. Registry and GitHub inspection are asynchronous and bounded; installation requires a separate `y` approval in the TUI.
 
 Installing a newer release for an existing plugin updates its active package record while retaining prior version directories. A disabled plugin stays disabled. The manager stops the old process during replacement and restarts it if installation fails. Press `b` on an installed plugin to inspect its most recent retained version and approve a rollback. Rollback rechecks its manifest and permissions before activating it. Package data stays scoped to the plugin ID across versions.
+
+Press `U` in the installed list to show compatible newer releases from the configured registry. Select an update, review its changelog, checksum, and permission list, then press `y` to install it. The installed list can still browse the entire catalog with `c`.

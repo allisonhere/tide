@@ -35,6 +35,7 @@ type pluginManagerState struct {
 	catalog          plugins.Registry
 	catalogCursor    int
 	query            string
+	updatesOnly      bool
 	selectedRelease  plugins.CatalogRelease
 	selectedArtifact plugins.Artifact
 	selectedCatalog  plugins.CatalogPlugin
@@ -72,6 +73,25 @@ func (m Model) fetchPluginCatalogCmd(rawURL string) tea.Cmd {
 		catalog, err := plugins.FetchRegistry(ctx, rawURL)
 		return pluginManagerMsg{op: "catalog", catalog: catalog, err: err}
 	}
+}
+func (m Model) fetchPluginUpdatesCmd(rawURL string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		catalog, err := plugins.FetchRegistry(ctx, rawURL)
+		return pluginManagerMsg{op: "updates", catalog: catalog, err: err}
+	}
+}
+func (s pluginManagerState) catalogMatches(tideVersion string) []plugins.CatalogPlugin {
+	matches := plugins.SearchCatalog(s.catalog, s.query)
+	if !s.updatesOnly {
+		return matches
+	}
+	installed := map[string]string{}
+	for _, item := range s.items {
+		installed[item.ID] = item.Version
+	}
+	return plugins.AvailableUpdates(plugins.Registry{Version: 1, Plugins: matches}, installed, tideVersion)
 }
 func (m Model) inspectGitHubPluginCmd(rawURL string) tea.Cmd {
 	return func() tea.Msg {
@@ -322,11 +342,18 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 	case "catalog":
 		m.pluginManager.catalog = msg.catalog
 		m.pluginManager.catalogCursor = 0
+		m.pluginManager.updatesOnly = false
 		m.pluginManager.mode = "catalog"
 		m.pluginManager.status = fmt.Sprintf("%d plugins in registry", len(msg.catalog.Plugins))
+	case "updates":
+		m.pluginManager.catalog = msg.catalog
+		m.pluginManager.catalogCursor = 0
+		m.pluginManager.updatesOnly = true
+		m.pluginManager.mode = "catalog"
+		m.pluginManager.status = fmt.Sprintf("%d compatible updates", len(m.pluginManager.catalogMatches(m.currentVersion)))
 	case "github":
 		p := msg.catalog.Plugins[0]
-		release, artifact, ok := p.CompatibleArtifact()
+		release, artifact, ok := p.CompatibleArtifact(m.currentVersion)
 		if !ok {
 			m.pluginManager.status = "No compatible GitHub release artifact"
 			return m, nil
@@ -489,7 +516,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "catalog":
-		matches := plugins.SearchCatalog(s.catalog, s.query)
+		matches := s.catalogMatches(m.currentVersion)
 		switch msg.String() {
 		case "esc":
 			s.mode = "list"
@@ -510,7 +537,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			if s.catalogCursor < len(matches) {
 				selected := matches[s.catalogCursor]
-				release, artifact, ok := selected.CompatibleArtifact()
+				release, artifact, ok := selected.CompatibleArtifact(m.currentVersion)
 				if !ok {
 					s.status = "No compatible artifact for this platform/API"
 				} else {
@@ -595,6 +622,13 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		s.busy = true
 		return m, m.fetchPluginCatalogCmd(m.cfg.Plugins.RegistryURL)
+	case "U":
+		if m.cfg.Plugins.RegistryURL == "" {
+			s.status = "Set a registry URL with u"
+			return m, nil
+		}
+		s.busy = true
+		return m, m.fetchPluginUpdatesCmd(m.cfg.Plugins.RegistryURL)
 	case "u":
 		s.input = textinput.New()
 		s.input.Placeholder = "https://registry.example/plugins.json"
@@ -659,7 +693,7 @@ func (m Model) renderPluginManager() string {
 	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
 	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
 	var lines []string
-	lines = append(lines, heading.Render("TIDE  /  PLUGINS"), dim.Render("Installed   ·   c discover  ·   h GitHub  ·   u registry URL"), "")
+	lines = append(lines, heading.Render("TIDE  /  PLUGINS"), dim.Render("Installed   ·   c discover  ·   U updates  ·   h GitHub  ·   u registry URL"), "")
 	if len(s.items) == 0 {
 		lines = append(lines, "No plugins installed.", "")
 	}
@@ -718,7 +752,7 @@ func (m Model) renderPluginManager() string {
 	case "remove":
 		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
 	default:
-		lines = append(lines, dim.Render("c discover  ·  h GitHub  ·  u registry  ·  i local  ·  b rollback  ·  g export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
+		lines = append(lines, dim.Render("c discover  ·  U updates  ·  h GitHub  ·  u registry  ·  i local  ·  b rollback  ·  g export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
 	}
 	if s.status != "" {
 		lines = append(lines, "", s.status)
@@ -738,13 +772,17 @@ func (m Model) renderPluginCatalog() string {
 	}
 	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
 	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
-	lines := []string{heading.Render("TIDE  /  DISCOVER"), dim.Render("Registry  " + m.cfg.Plugins.RegistryURL), ""}
+	title := "TIDE  /  DISCOVER"
+	if s.updatesOnly {
+		title = "TIDE  /  UPDATES"
+	}
+	lines := []string{heading.Render(title), dim.Render("Registry  " + m.cfg.Plugins.RegistryURL), ""}
 	if s.mode == "catalog_search" {
 		lines = append(lines, "Search: "+s.input.View(), "")
 	} else {
 		lines = append(lines, "Search: "+s.query, "")
 	}
-	matches := plugins.SearchCatalog(s.catalog, s.query)
+	matches := s.catalogMatches(m.currentVersion)
 	if len(matches) == 0 {
 		lines = append(lines, "No matching plugins")
 	}
@@ -757,7 +795,7 @@ func (m Model) renderPluginCatalog() string {
 		if p.Official {
 			trust = "official (registry)"
 		}
-		release, _, compatible := p.CompatibleArtifact()
+		release, _, compatible := p.CompatibleArtifact(m.currentVersion)
 		version := "—"
 		if compatible {
 			version = release.Version

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,5 +23,41 @@ func TestRegistryFetchAndSearch(t *testing.T) {
 	}
 	if _, err := FetchRegistry(context.Background(), "http://example.com/registry.json"); err == nil {
 		t.Fatal("insecure registry accepted")
+	}
+}
+
+func TestAvailableUpdatesPicksNewestCompatible(t *testing.T) {
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	p := CatalogPlugin{ID: "dev.example.demo", Releases: []CatalogRelease{
+		{Version: "1.0.0", APIRange: "1.x", Artifacts: []Artifact{{Platform: platform}}},
+		{Version: "1.2.0", APIRange: "1.x", Artifacts: []Artifact{{Platform: platform}}},
+		{Version: "2.0.0", APIRange: "2.x", Artifacts: []Artifact{{Platform: platform}}},
+	}}
+	release, _, ok := p.CompatibleArtifact()
+	if !ok || release.Version != "1.2.0" {
+		t.Fatalf("compatible: %+v %v", release, ok)
+	}
+	r := Registry{Version: 1, Plugins: []CatalogPlugin{p}}
+	if got := AvailableUpdates(r, map[string]string{p.ID: "1.1.0"}); len(got) != 1 {
+		t.Fatalf("updates: %+v", got)
+	}
+	if got := AvailableUpdates(r, map[string]string{p.ID: "1.2.0"}); len(got) != 0 {
+		t.Fatalf("unexpected updates: %+v", got)
+	}
+}
+func TestTideVersionCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		current, constraint string
+		want                bool
+	}{
+		{"v0.2.0", ">=0.1.0 <1.0.0", true},
+		{"v0.0.38", ">=0.1.0", false},
+		{"v1.2.0", "<1.0.0", false},
+		{"dev", ">=0.1.0", true},
+		{"v1.0.0", "garbage", false},
+	} {
+		if got := tideCompatible(tc.current, tc.constraint); got != tc.want {
+			t.Errorf("%q %q: %v", tc.current, tc.constraint, got)
+		}
 	}
 }

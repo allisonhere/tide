@@ -47,12 +47,15 @@ type Artifact struct {
 	PublicKey string `json:"public_key,omitempty"`
 }
 
-func (p CatalogPlugin) CompatibleArtifact() (CatalogRelease, Artifact, bool) {
+func (p CatalogPlugin) CompatibleArtifact(tideVersion ...string) (CatalogRelease, Artifact, bool) {
 	platform := runtime.GOOS + "/" + runtime.GOARCH
 	releases := append([]CatalogRelease(nil), p.Releases...)
 	sort.Slice(releases, func(i, j int) bool { return compareVersions(releases[i].Version, releases[j].Version) > 0 })
 	for _, release := range releases {
 		if release.APIRange != "1" && release.APIRange != "1.x" {
+			continue
+		}
+		if len(tideVersion) > 0 && !tideCompatible(tideVersion[0], release.TideRange) {
 			continue
 		}
 		for _, artifact := range release.Artifacts {
@@ -62,6 +65,51 @@ func (p CatalogPlugin) CompatibleArtifact() (CatalogRelease, Artifact, bool) {
 		}
 	}
 	return CatalogRelease{}, Artifact{}, false
+}
+func tideCompatible(current, constraint string) bool {
+	current = strings.TrimPrefix(current, "v")
+	if !semver.MatchString(current) {
+		return true
+	} // Development builds have no comparable version.
+	if constraint == "" {
+		return false
+	}
+	for _, clause := range strings.FieldsFunc(constraint, func(r rune) bool { return r == ' ' || r == ',' }) {
+		op, version := "=", clause
+		for _, candidate := range []string{">=", "<=", ">", "<", "="} {
+			if strings.HasPrefix(clause, candidate) {
+				op, version = candidate, strings.TrimPrefix(clause, candidate)
+				break
+			}
+		}
+		if !semver.MatchString(version) {
+			return false
+		}
+		cmp := compareVersions(current, version)
+		switch op {
+		case ">=":
+			if cmp < 0 {
+				return false
+			}
+		case "<=":
+			if cmp > 0 {
+				return false
+			}
+		case ">":
+			if cmp <= 0 {
+				return false
+			}
+		case "<":
+			if cmp >= 0 {
+				return false
+			}
+		case "=":
+			if cmp != 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 func compareVersions(a, b string) int {
 	var am, an, ap, bm, bn, bp int
@@ -187,4 +235,20 @@ func SearchCatalog(r Registry, query string) []CatalogPlugin {
 		}
 	}
 	return out
+}
+
+// AvailableUpdates returns catalog entries with a newer compatible release.
+func AvailableUpdates(r Registry, installed map[string]string, tideVersion ...string) []CatalogPlugin {
+	var updates []CatalogPlugin
+	for _, p := range r.Plugins {
+		current, ok := installed[p.ID]
+		if !ok {
+			continue
+		}
+		release, _, compatible := p.CompatibleArtifact(tideVersion...)
+		if compatible && compareVersions(release.Version, current) > 0 {
+			updates = append(updates, p)
+		}
+	}
+	return updates
 }

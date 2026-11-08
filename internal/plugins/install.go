@@ -17,8 +17,9 @@ type InstallStore interface {
 	InstallPlugin(db.PluginInstallation, []string) error
 }
 type Installer struct {
-	Root  string
-	Store InstallStore
+	Root        string
+	Store       InstallStore
+	TideVersion string
 }
 type Approval struct {
 	Confirmed   bool
@@ -35,6 +36,9 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 	manifest, err := ReadManifest(source)
 	if err != nil {
 		return zero, err
+	}
+	if i.TideVersion != "" && !tideCompatible(i.TideVersion, manifest.TideRange) {
+		return zero, errors.New("plugin does not support this Tide version")
 	}
 	if !samePermissions(manifest.Permissions, approval.Permissions) {
 		return zero, errors.New("approved permissions differ from manifest")
@@ -131,6 +135,9 @@ func (i Installer) Rollback(current db.PluginInstallation, version string, appro
 	manifest, err := ReadManifest(target)
 	if err != nil {
 		return db.PluginInstallation{}, err
+	}
+	if i.TideVersion != "" && !tideCompatible(i.TideVersion, manifest.TideRange) {
+		return db.PluginInstallation{}, errors.New("rollback package does not support this Tide version")
 	}
 	if manifest.ID != current.ID || manifest.Version != version || !samePermissions(manifest.Permissions, approval.Permissions) {
 		return db.PluginInstallation{}, errors.New("rollback manifest or permissions differ from approval")
