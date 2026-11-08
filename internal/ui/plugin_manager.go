@@ -31,6 +31,7 @@ type pluginManagerState struct {
 	status           string
 	busy             bool
 	frame            plugins.ViewFrame
+	focusID          string
 	seq              int
 	catalog          plugins.Registry
 	catalogCursor    int
@@ -329,6 +330,7 @@ func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
 		articleID = m.filteredArticles[m.articleCursor].ID
 	}
 	selectedText := ""
+	focusID := m.pluginManager.focusID
 	if m.selectionActive() {
 		selectedText = m.contentSelectionText()
 		runes := []rune(selectedText)
@@ -343,7 +345,7 @@ func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if event != "" {
-			if err := supervisor.Call(ctx, id, "view/event", map[string]any{"key": event, "width": width, "height": height, "theme": theme}, nil); err != nil {
+			if err := supervisor.Call(ctx, id, "view/event", map[string]any{"key": event, "focused_id": focusID, "width": width, "height": height, "theme": theme}, nil); err != nil {
 				return pluginManagerMsg{op: "view", seq: seq, err: err}
 			}
 		}
@@ -400,6 +402,21 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 			return m, nil
 		}
 		if msg.err == nil {
+			if msg.frame.Mode == "declarative" {
+				if err := msg.frame.Document.Validate(); err != nil {
+					m.pluginManager.status = err.Error()
+					return m, nil
+				}
+				ids := msg.frame.Document.FocusableIDs()
+				if !slices.Contains(ids, m.pluginManager.focusID) {
+					m.pluginManager.focusID = ""
+					if len(ids) > 0 {
+						m.pluginManager.focusID = ids[0]
+					}
+				}
+			} else {
+				m.pluginManager.focusID = ""
+			}
 			m.pluginManager.frame = msg.frame
 			m.pluginManager.status = ""
 		} else {
@@ -452,6 +469,21 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.settings = newSettings(m.cfg, m.settingsUpdateState())
 			m.overlay = overlaySettings
 			return m, nil
+		}
+		if s.frame.Mode == "declarative" && (msg.String() == "tab" || msg.String() == "shift+tab") {
+			ids := s.frame.Document.FocusableIDs()
+			if len(ids) > 0 {
+				idx := slices.Index(ids, s.focusID)
+				if idx < 0 {
+					idx = 0
+				}
+				if msg.String() == "tab" {
+					idx = (idx + 1) % len(ids)
+				} else {
+					idx = (idx - 1 + len(ids)) % len(ids)
+				}
+				s.focusID = ids[idx]
+			}
 		}
 		if s.cursor >= len(s.items) {
 			s.mode = "list"
@@ -697,6 +729,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if s.cursor < len(s.items) && s.items[s.cursor].Enabled {
 			s.mode = "view"
+			s.focusID = ""
 			s.seq++
 			s.busy = true
 			return m, m.renderPluginViewCmd(s.items[s.cursor].ID, s.seq, "")
@@ -859,7 +892,7 @@ func (m Model) renderPluginView() string {
 	var err error
 	switch s.frame.Mode {
 	case "declarative":
-		body, err = plugins.RenderDocument(s.frame.Document, width, fg, bg, accent)
+		body, err = plugins.RenderDocumentFocused(s.frame.Document, width, fg, bg, accent, s.focusID)
 	case "canvas":
 		body, err = plugins.RenderCanvas(s.frame.Canvas, width, height, fg, bg)
 	default:

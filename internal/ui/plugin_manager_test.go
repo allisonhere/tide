@@ -222,6 +222,21 @@ func TestPluginArticleOpenActionSelectsReaderArticle(t *testing.T) {
 		t.Fatalf("article action did not navigate: %+v", m)
 	}
 }
+func TestPluginDeclarativeFocusNavigation(t *testing.T) {
+	m := NewModel(nil, config.DefaultConfig(), "dev", false)
+	m.pluginManager = pluginManagerState{mode: "view", items: []db.PluginInstallation{{ID: "dev.example.demo", Enabled: true}}, frame: plugins.ViewFrame{Mode: "declarative", Document: plugins.Document{Version: 1, Root: plugins.Component{Type: "column", Children: []plugins.Component{{Type: "button", ID: "one", Text: "One"}, {Type: "button", ID: "two", Text: "Two"}}}}}, focusID: "one"}
+	next, _ := m.handlePluginManagerKey(tea.KeyMsg{Type: tea.KeyTab})
+	m = next.(Model)
+	if m.pluginManager.focusID != "two" {
+		t.Fatalf("tab focus: %q", m.pluginManager.focusID)
+	}
+	m.pluginManager.busy = false
+	next, _ = m.handlePluginManagerKey(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = next.(Model)
+	if m.pluginManager.focusID != "one" {
+		t.Fatalf("reverse tab focus: %q", m.pluginManager.focusID)
+	}
+}
 
 func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

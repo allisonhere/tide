@@ -47,6 +47,7 @@ func (d Document) Validate() error {
 	}
 	count := 0
 	totalBytes := 0
+	ids := map[string]bool{}
 	var visit func(Component, int) error
 	visit = func(c Component, depth int) error {
 		count++
@@ -58,6 +59,12 @@ func (d Document) Validate() error {
 		}
 		if len(c.ID) > 128 || len(c.Text) > 16384 || len(c.Value) > 16384 || c.MinWidth < 0 || c.MinWidth > 1000 || c.Style.Padding < 0 || c.Style.Padding > 8 {
 			return errors.New("UI component exceeds bounds")
+		}
+		if c.ID != "" {
+			if ids[c.ID] {
+				return fmt.Errorf("duplicate UI interaction ID %q", c.ID)
+			}
+			ids[c.ID] = true
 		}
 		if strings.ContainsAny(c.ID, "\r\n\x1b") || len(c.Columns) > 32 {
 			return errors.New("invalid interaction ID or columns")
@@ -108,6 +115,26 @@ func (d Document) Validate() error {
 	}
 	return visit(d.Root, 0)
 }
+func (d Document) FocusableIDs() []string {
+	var ids []string
+	var visit func(Component)
+	visit = func(c Component) {
+		if c.ID != "" && (c.Type == "input" || c.Type == "checkbox" || c.Type == "selector" || c.Type == "button" || c.Type == "tabs") {
+			ids = append(ids, c.ID)
+		}
+		if c.Type == "tabs" {
+			if c.Active >= 0 && c.Active < len(c.Children) {
+				visit(c.Children[c.Active])
+			}
+			return
+		}
+		for _, child := range c.Children {
+			visit(child)
+		}
+	}
+	visit(d.Root)
+	return ids
+}
 func safeUIString(s string) bool {
 	for _, r := range s {
 		if r == '\n' {
@@ -121,15 +148,18 @@ func safeUIString(s string) bool {
 }
 
 func RenderDocument(d Document, width int, fg, bg, accent lipgloss.Color) (string, error) {
+	return RenderDocumentFocused(d, width, fg, bg, accent, "")
+}
+func RenderDocumentFocused(d Document, width int, fg, bg, accent lipgloss.Color, focusID string) (string, error) {
 	if err := d.Validate(); err != nil {
 		return "", err
 	}
 	if width < 1 || width > 1000 {
 		return "", errors.New("invalid UI width")
 	}
-	return renderComponent(d.Root, width, fg, bg, accent), nil
+	return renderComponent(d.Root, width, fg, bg, accent, focusID), nil
 }
-func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color) string {
+func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color, focusID string) string {
 	if c.MinWidth > width {
 		return ""
 	}
@@ -152,6 +182,9 @@ func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color) stri
 	if c.Style.Align == "right" {
 		style = style.Align(lipgloss.Right)
 	}
+	if c.ID != "" && c.ID == focusID {
+		style = style.Border(lipgloss.RoundedBorder()).BorderForeground(accent)
+	}
 	childWidth := max(1, width-2*c.Style.Padding)
 	var body string
 	switch c.Type {
@@ -161,14 +194,14 @@ func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color) stri
 			parts = append(parts, c.Text)
 		}
 		for _, child := range c.Children {
-			parts = append(parts, renderComponent(child, childWidth, fg, bg, accent))
+			parts = append(parts, renderComponent(child, childWidth, fg, bg, accent, focusID))
 		}
 		body = lipgloss.JoinVertical(lipgloss.Left, parts...)
 	case "row", "grid":
 		parts := make([]string, 0, len(c.Children))
 		n := max(1, len(c.Children))
 		for _, child := range c.Children {
-			parts = append(parts, renderComponent(child, max(1, childWidth/n), fg, bg, accent))
+			parts = append(parts, renderComponent(child, max(1, childWidth/n), fg, bg, accent, focusID))
 		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 	case "tabs":
@@ -182,7 +215,7 @@ func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color) stri
 		}
 		body = strings.Join(names, "  ")
 		if c.Active >= 0 && c.Active < len(c.Children) {
-			body += "\n" + renderComponent(c.Children[c.Active], childWidth, fg, bg, accent)
+			body += "\n" + renderComponent(c.Children[c.Active], childWidth, fg, bg, accent, focusID)
 		}
 	case "table":
 		rows := []string{strings.Join(c.Columns, "  |  ")}

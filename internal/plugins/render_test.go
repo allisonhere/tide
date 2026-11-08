@@ -45,3 +45,17 @@ func TestDeclarativeDocumentValidationAndRender(t *testing.T) {
 		t.Fatal("unsupported UI version accepted")
 	}
 }
+func TestDeclarativeFocusIDsAndDuplicateRejection(t *testing.T) {
+	d := Document{Version: 1, Root: Component{Type: "column", Children: []Component{{Type: "button", ID: "first", Text: "First"}, {Type: "text", ID: "label", Text: "Label"}, {Type: "input", ID: "second", Text: "Input"}}}}
+	if ids := d.FocusableIDs(); len(ids) != 2 || ids[0] != "first" || ids[1] != "second" {
+		t.Fatalf("focus order: %v", ids)
+	}
+	view, err := RenderDocumentFocused(d, 40, "#ffffff", "#000000", "#ff0000", "second")
+	if err != nil || !strings.Contains(view, "Input") {
+		t.Fatalf("focused render: %q %v", view, err)
+	}
+	d.Root.Children[2].ID = "first"
+	if err := d.Validate(); err == nil {
+		t.Fatal("duplicate interaction ID accepted")
+	}
+}
