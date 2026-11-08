@@ -1,0 +1,124 @@
+package plugins
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/allisonhere/tide/internal/db"
+)
+
+// Host serves permission-controlled plugin-initiated JSON-RPC requests. Tide
+// does not pass a database handle, secrets, or unrestricted filesystem APIs to
+// the plugin process.
+type Host struct {
+	DB       *db.DB
+	PluginID string
+}
+
+func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (any, *RPCError) {
+	if h.DB == nil {
+		return nil, &RPCError{Code: -32603, Message: "host storage unavailable"}
+	}
+	var p struct {
+		ID      int64  `json:"id"`
+		Key     string `json:"key"`
+		Value   []byte `json:"value"`
+		Read    bool   `json:"read"`
+		Starred bool   `json:"starred"`
+		Query   string `json:"query"`
+		Limit   int    `json:"limit"`
+	}
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, &RPCError{Code: -32602, Message: "invalid parameters"}
+		}
+	}
+	permission := map[string]string{
+		"host/articles.get": "articles.metadata.read", "host/articles.search": "articles.metadata.read",
+		"host/articles.read": "articles.state.write", "host/articles.star": "articles.state.write",
+		"host/feeds.list": "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
+	}[method]
+	if permission == "" {
+		return nil, &RPCError{Code: -32601, Message: "unknown host method"}
+	}
+	grants, err := h.DB.ListPluginPermissions(h.PluginID)
+	if err != nil {
+		return nil, hostError(err)
+	}
+	if !hasGrant(grants, permission) {
+		return nil, &RPCError{Code: -32001, Message: "permission denied: " + permission}
+	}
+	select {
+	case <-ctx.Done():
+		return nil, hostError(ctx.Err())
+	default:
+	}
+	switch method {
+	case "host/articles.get":
+		a, err := h.DB.GetArticleByID(p.ID)
+		if err != nil {
+			return nil, hostError(err)
+		}
+		if !hasGrant(grants, "articles.content.read") {
+			a.Content = ""
+			a.Summary = ""
+		}
+		return a, nil
+	case "host/articles.search":
+		if p.Limit <= 0 || p.Limit > 100 {
+			p.Limit = 100
+		}
+		items, err := h.DB.SearchArticles(p.Query, false, p.Limit)
+		if err != nil {
+			return nil, hostError(err)
+		}
+		if !hasGrant(grants, "articles.content.read") {
+			for i := range items {
+				items[i].Content = ""
+				items[i].Summary = ""
+			}
+		}
+		return items, nil
+	case "host/articles.read":
+		return nil, hostError(h.DB.MarkRead(p.ID, p.Read))
+	case "host/articles.star":
+		return nil, hostError(h.DB.SetStarred(p.ID, p.Starred))
+	case "host/feeds.list":
+		items, err := h.DB.ListFeeds()
+		return items, hostError(err)
+	case "host/storage.get":
+		value, err := h.DB.GetPluginValue(h.PluginID, p.Key)
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string]any{"found": false}, nil
+		}
+		if err != nil {
+			return nil, hostError(err)
+		}
+		return map[string]any{"found": true, "value": value}, nil
+	case "host/storage.put":
+		return nil, hostError(h.DB.PutPluginValue(h.PluginID, p.Key, p.Value))
+	case "host/storage.delete":
+		return nil, hostError(h.DB.DeletePluginValue(h.PluginID, p.Key))
+	}
+	return nil, &RPCError{Code: -32601, Message: "unknown host method"}
+}
+func hasGrant(grants []string, p string) bool {
+	for _, g := range grants {
+		if g == p {
+			return true
+		}
+	}
+	return false
+}
+func hostError(err error) *RPCError {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return &RPCError{Code: -32004, Message: "not found"}
+	}
+	return &RPCError{Code: -32603, Message: fmt.Sprintf("host operation failed: %v", err)}
+}

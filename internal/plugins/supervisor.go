@@ -29,6 +29,7 @@ type supervised struct {
 	state   RunningState
 	process *Process
 	cancel  context.CancelFunc
+	done    chan struct{}
 }
 
 // Supervisor runs enabled plugins in independent goroutines. Three crashes in
@@ -74,17 +75,18 @@ func (s *Supervisor) Start(item db.PluginInstallation) {
 		existing.cancel()
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	s.plugins[item.ID] = &supervised{state: RunningState{ID: item.ID, Status: "starting"}, cancel: cancel}
+	slot := &supervised{state: RunningState{ID: item.ID, Status: "starting"}, cancel: cancel, done: make(chan struct{})}
+	s.plugins[item.ID] = slot
 	s.wg.Add(1)
 	s.mu.Unlock()
-	go func() { defer s.wg.Done(); s.run(ctx, item) }()
+	go func() { defer s.wg.Done(); defer close(slot.done); s.run(ctx, item, slot) }()
 }
-func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation) {
+func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *supervised) {
 	crashes := 0
 	window := time.Now()
 	for {
 		if ctx.Err() != nil {
-			s.setState(item.ID, "stopped", nil, 0, nil)
+			s.setState(item.ID, slot, "stopped", nil, 0, nil)
 			return
 		}
 		manifest, err := ReadManifest(item.Path)
@@ -93,21 +95,25 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation) {
 		}
 		var p *Process
 		if err == nil {
-			p, err = Start(ctx, item.Path, manifest, s.startupTimeout)
+			var handler HostHandler
+			if database, ok := s.store.(*db.DB); ok {
+				handler = (Host{DB: database, PluginID: item.ID}).Handler
+			}
+			p, err = StartWithHandler(ctx, item.Path, manifest, s.startupTimeout, handler)
 		}
 		if err == nil {
-			s.setState(item.ID, "running", p, crashes, nil)
+			s.setState(item.ID, slot, "running", p, crashes, nil)
 			select {
 			case <-ctx.Done():
 				_ = p.Close()
-				s.setState(item.ID, "stopped", nil, crashes, nil)
+				s.setState(item.ID, slot, "stopped", nil, crashes, nil)
 				return
 			case <-p.Done():
 				err = p.Error()
 			}
 		}
 		if ctx.Err() != nil {
-			s.setState(item.ID, "stopped", nil, crashes, nil)
+			s.setState(item.ID, slot, "stopped", nil, crashes, nil)
 			return
 		}
 		if time.Since(window) > time.Minute {
@@ -115,26 +121,26 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation) {
 			crashes = 0
 		}
 		crashes++
-		s.setState(item.ID, "crashed", nil, crashes, err)
+		s.setState(item.ID, slot, "crashed", nil, crashes, err)
 		_ = s.store.SetPluginError(item.ID, err.Error())
 		if crashes >= 3 {
 			_ = s.store.SetPluginEnabled(item.ID, false)
-			s.setState(item.ID, "disabled after repeated crashes", nil, crashes, err)
+			s.setState(item.ID, slot, "disabled after repeated crashes", nil, crashes, err)
 			return
 		}
 		select {
 		case <-time.After(time.Duration(crashes) * time.Second):
 		case <-ctx.Done():
-			s.setState(item.ID, "stopped", nil, crashes, nil)
+			s.setState(item.ID, slot, "stopped", nil, crashes, nil)
 			return
 		}
 	}
 }
-func (s *Supervisor) setState(id, status string, p *Process, restarts int, err error) {
+func (s *Supervisor) setState(id string, slot *supervised, status string, p *Process, restarts int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.plugins[id]
-	if v == nil {
+	if v == nil || v != slot {
 		return
 	}
 	v.state.Status = status
@@ -178,6 +184,7 @@ func (s *Supervisor) Stop(id string) {
 	s.mu.Unlock()
 	if p != nil {
 		p.cancel()
+		<-p.done
 	}
 }
 func (s *Supervisor) Close() {

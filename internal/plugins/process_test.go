@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -86,5 +87,30 @@ func TestProcessRejectsOversizedOutput(t *testing.T) {
 	err = p.Call(ctx, "demo/large", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "oversized") {
 		t.Fatalf("got %v", err)
+	}
+}
+func TestProcessServesPluginHostRequest(t *testing.T) {
+	dir, m := scriptPlugin(t, "printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"host/ping\",\"params\":{}}'\nwhile IFS= read -r answer; do case \"$answer\" in *'\"id\":77'*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}'; exit 0;; esac; done\n")
+	handler := func(_ context.Context, method string, _ json.RawMessage) (any, *RPCError) {
+		if method != "host/ping" {
+			return nil, &RPCError{Code: -32601, Message: "unknown"}
+		}
+		return map[string]bool{"pong": true}, nil
+	}
+	p, err := StartWithHandler(context.Background(), dir, m, time.Second, handler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := p.Call(ctx, "demo/request", nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.OK {
+		t.Fatal("plugin did not receive host response")
 	}
 }

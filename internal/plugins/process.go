@@ -32,6 +32,7 @@ type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
+type HostHandler func(context.Context, string, json.RawMessage) (any, *RPCError)
 type response struct {
 	data json.RawMessage
 	err  error
@@ -42,19 +43,24 @@ type outbound struct {
 }
 
 type Process struct {
-	cmd     *exec.Cmd
-	input   io.WriteCloser
-	pending map[uint64]chan response
-	mu      sync.Mutex
-	outbox  chan outbound
-	next    atomic.Uint64
-	done    chan struct{}
-	exited  chan struct{}
-	err     error
+	cmd       *exec.Cmd
+	input     io.WriteCloser
+	pending   map[uint64]chan response
+	mu        sync.Mutex
+	outbox    chan outbound
+	next      atomic.Uint64
+	done      chan struct{}
+	exited    chan struct{}
+	err       error
+	handler   HostHandler
+	hostCalls chan struct{}
 }
 
 // Start launches only a manifest-declared executable. It does not imply an OS sandbox.
 func Start(ctx context.Context, dir string, m Manifest, timeout time.Duration) (*Process, error) {
+	return StartWithHandler(ctx, dir, m, timeout, nil)
+}
+func StartWithHandler(ctx context.Context, dir string, m Manifest, timeout time.Duration, handler HostHandler) (*Process, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err
 	}
@@ -97,7 +103,7 @@ func Start(ctx context.Context, dir string, m Manifest, timeout time.Duration) (
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &Process{cmd: cmd, input: stdin, pending: make(map[uint64]chan response), outbox: make(chan outbound, 16), done: make(chan struct{}), exited: make(chan struct{})}
+	p := &Process{cmd: cmd, input: stdin, pending: make(map[uint64]chan response), outbox: make(chan outbound, 16), done: make(chan struct{}), exited: make(chan struct{}), handler: handler, hostCalls: make(chan struct{}, 8)}
 	go p.writeLoop()
 	go p.readLoop(stdout)
 	if timeout <= 0 {
@@ -158,6 +164,19 @@ func (p *Process) readLoop(out io.Reader) {
 		if msg.ID == 0 {
 			continue
 		}
+		if msg.Method != "" {
+			if p.handler == nil {
+				p.sendHostError(msg.ID, -32601, "host method unavailable")
+				continue
+			}
+			select {
+			case p.hostCalls <- struct{}{}:
+				go p.handleHostCall(msg)
+			default:
+				p.sendHostError(msg.ID, -32000, "too many host requests")
+			}
+			continue
+		}
 		p.mu.Lock()
 		ch := p.pending[msg.ID]
 		delete(p.pending, msg.ID)
@@ -170,6 +189,23 @@ func (p *Process) readLoop(out io.Reader) {
 			}
 		}
 	}
+}
+func (p *Process) sendHostError(id uint64, code int, message string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_ = p.send(ctx, rpcMessage{JSONRPC: "2.0", ID: id, Error: &RPCError{Code: code, Message: message}})
+}
+func (p *Process) handleHostCall(msg rpcMessage) {
+	defer func() { <-p.hostCalls }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	result, rpcErr := p.handler(ctx, msg.Method, msg.Params)
+	data, err := json.Marshal(result)
+	if err != nil {
+		rpcErr = &RPCError{Code: -32603, Message: "invalid host result"}
+		data = nil
+	}
+	_ = p.send(ctx, rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: data, Error: rpcErr})
 }
 func (p *Process) Done() <-chan struct{} { return p.done }
 func (p *Process) Error() error          { p.mu.Lock(); defer p.mu.Unlock(); return p.err }

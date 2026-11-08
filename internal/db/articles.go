@@ -1,9 +1,17 @@
 package db
 
 import (
+	"database/sql"
 	"strings"
 	"time"
 )
+
+func (db *DB) GetArticleByID(id int64) (Article, error) {
+	if id <= 0 {
+		return Article{}, sql.ErrNoRows
+	}
+	return scanArticle(db.QueryRow(`SELECT `+articleColumns+` FROM articles WHERE id=?`, id))
+}
 
 type Article struct {
 	ID          int64
