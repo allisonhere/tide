@@ -79,6 +79,7 @@ const (
 	sfRetroAccent
 	sfTheme
 	sfConfirmQuit
+	sfOpenPlugins
 	// sfBackToSections is the first focusable target in the detail pane.
 	// Activating it restores focus to the sidebar so users never auto-land on a text input.
 	sfBackToSections
@@ -89,6 +90,7 @@ type settingsSection int
 const (
 	ssDisplay settingsSection = iota
 	ssFeeds
+	ssPlugins
 	ssUpdates
 	ssChangelog
 	ssAI
@@ -114,6 +116,7 @@ const (
 	settingsActionOpenRepo
 	settingsActionOpenIssues
 	settingsActionCopyManualInstall
+	settingsActionOpenPlugins
 )
 
 const (
@@ -159,6 +162,7 @@ var (
 	settingsSectionLabels = [settingsSectionCount]string{
 		"DISPLAY",
 		"FEEDS",
+		"PLUGINS",
 		"UPDATES",
 		"CHANGELOG",
 		"AI",
@@ -333,6 +337,7 @@ func newSettings(cfg config.Config, updateState settingsUpdateState) Settings {
 		sectionField: [settingsSectionCount]settingsField{
 			ssDisplay:   sfBackToSections,
 			ssFeeds:     sfBackToSections,
+			ssPlugins:   sfBackToSections,
 			ssUpdates:   sfBackToSections,
 			ssChangelog: sfBackToSections,
 			ssAI:        sfBackToSections,
@@ -644,6 +649,8 @@ func (s Settings) sectionFields(section settingsSection) []settingsField {
 			fields = append(fields, sfOmarchyBar)
 		}
 		return append(fields, sfFeedRefreshInterval, sfFeedMaxBody, sfFeedRetentionDays, sfFeedMuteKeywords)
+	case ssPlugins:
+		return []settingsField{sfBackToSections, sfOpenPlugins}
 	case ssUpdates:
 		fields := []settingsField{sfBackToSections, sfUpdateCheckOnStartup, sfUpdateCheckNow}
 		if s.updateNowActionVisible() {
@@ -1012,6 +1019,17 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 		case keyMatches(key, keys.Up):
 			// Up from the back link stays put; it's the first focusable row.
 			return s, nil, false
+		}
+		return s, nil, false
+	case sfOpenPlugins:
+		if keyMatches(key, keys.Enter, keys.Space) {
+			s.action = settingsActionOpenPlugins
+		}
+		if keyMatches(key, keys.Down) {
+			s.setFocusedField(s.nextField())
+		}
+		if keyMatches(key, keys.Up) {
+			s.setFocusedField(s.prevField())
 		}
 		return s, nil, false
 
@@ -1531,6 +1549,9 @@ func (s Settings) viewSectionBody(width int, chrome managerChrome) settingsSecti
 		b.addValue("Stored", s.storage.summary(), false)
 		b.addGroup("Filtering")
 		b.addInput("Mute titles containing", s.muteKeywordsInput, sfFeedMuteKeywords)
+	case ssPlugins:
+		b.addGroup("Extensions")
+		b.addAction("Open Plugin Manager", "Browse installed plugins and install local packages", sfOpenPlugins)
 
 	case ssUpdates:
 		b.addGroup("Updates")

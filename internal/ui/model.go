@@ -25,6 +25,7 @@ import (
 	"github.com/allisonhere/tide/internal/db"
 	"github.com/allisonhere/tide/internal/feed"
 	"github.com/allisonhere/tide/internal/greader"
+	"github.com/allisonhere/tide/internal/plugins"
 	"github.com/allisonhere/tide/internal/refresh"
 	"github.com/allisonhere/tide/internal/update"
 	"github.com/allisonhere/tideui"
@@ -77,6 +78,7 @@ const (
 	overlayUpdateConfirm
 	overlayContentSearch
 	overlaySummary
+	overlayPlugins
 )
 
 type updateState int
@@ -228,7 +230,10 @@ type Model struct {
 	keys                KeyMap
 
 	// Settings overlay
-	settings Settings
+	settings         Settings
+	pluginSupervisor *plugins.Supervisor
+	pluginInstaller  plugins.Installer
+	pluginManager    pluginManagerState
 
 	// Optional Google Reader-compatible source
 	greaderClient  *greader.Client
@@ -367,6 +372,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Update handles async results before key routing so completed commands cannot be swallowed by modal focus. -allie
 	switch msg := msg.(type) {
+	case pluginManagerMsg:
+		return m.handlePluginManagerMsg(msg)
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -386,6 +393,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			fm := m.feedManager
 			fm.syncTextInputWidthsForRightPane(feedManagerRightPaneWidth(m.width))
 			m.feedManager = fm
+		}
+		if m.overlay == overlayPlugins && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) {
+			m.pluginManager.seq++
+			return m, m.renderPluginViewCmd(m.pluginManager.items[m.pluginManager.cursor].ID, m.pluginManager.seq, "")
 		}
 		return m, nil
 
@@ -1007,6 +1018,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.clearStatusCmd()
 
 	case tea.KeyMsg:
+		if m.overlay == overlayPlugins {
+			return m.handlePluginManagerKey(msg)
+		}
 		return m.handleKey(msg)
 
 	default:
@@ -1035,6 +1049,10 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.markAllUnreadArmed = false
 	}
 	switch {
+	case msg.String() == "P":
+		m.overlay = overlayPlugins
+		m.pluginManager = pluginManagerState{}
+		return m, m.loadPluginsCmd()
 	case keyMatches(msg, m.keys.Quit):
 		if !m.cfg.Display.ConfirmQuit {
 			return m, m.quitCmd()
@@ -1652,6 +1670,10 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, copyToClipboardCmd(cmd)
+	case settingsActionOpenPlugins:
+		m.overlay = overlayPlugins
+		m.pluginManager = pluginManagerState{}
+		return m, m.loadPluginsCmd()
 	}
 	if done {
 		if m.settings.shouldSave {
@@ -1762,6 +1784,9 @@ func (m Model) handleFeedManager(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) View() string {
 	if m.width == 0 {
 		return ""
+	}
+	if m.overlay == overlayPlugins {
+		return m.renderPluginManager()
 	}
 
 	right := lipgloss.JoinVertical(lipgloss.Left,

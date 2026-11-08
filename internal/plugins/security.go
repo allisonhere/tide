@@ -115,7 +115,12 @@ func (c Canvas) Validate(maxWidth, maxHeight int) error {
 	if len(c.Runs) > 40000 {
 		return errors.New("too many canvas runs")
 	}
+	totalBytes := 0
 	for _, r := range c.Runs {
+		totalBytes += len(r.Text) + len(r.Interaction)
+		if len(r.Text) > 16384 || totalBytes > MaxMessageBytes {
+			return errors.New("canvas text exceeds budget")
+		}
 		if r.X < 0 || r.Y < 0 || r.Y >= c.Height {
 			return errors.New("run outside canvas")
 		}

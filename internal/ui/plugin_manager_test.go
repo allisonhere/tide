@@ -1,0 +1,105 @@
+package ui
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/allisonhere/tide/internal/config"
+	"github.com/allisonhere/tide/internal/db"
+	"github.com/allisonhere/tide/internal/plugins"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	source := t.TempDir()
+	manifest := plugins.Manifest{ID: "dev.example.demo", Name: "Demo", Description: "A test plugin", Author: "Example", License: "MIT", Version: "1.0.0", APIRange: "1.x", TideRange: ">=0.1.0", Entrypoints: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: "run"}, Permissions: []string{"storage"}}
+	data, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(source, plugins.ManifestName), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "run"), []byte("binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(database, config.DefaultConfig(), "v1.0.0", false)
+	m.SetPluginRuntime(nil, plugins.Installer{Root: t.TempDir(), Store: database})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 32})
+	m = next.(Model)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	m = next.(Model)
+	if m.overlay != overlayPlugins || cmd == nil {
+		t.Fatal("P did not open Plugin Manager")
+	}
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if !strings.Contains(m.View(), "No plugins installed") {
+		t.Fatal("empty manager not rendered")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")})
+	m = next.(Model)
+	m.pluginManager.input.SetValue(source)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if m.pluginManager.mode != "review" || !strings.Contains(m.View(), "storage") {
+		t.Fatal("permission review missing")
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m = next.(Model)
+	next, cmd2 := m.Update(cmd())
+	m = next.(Model)
+	next, _ = m.Update(cmd2())
+	m = next.(Model)
+	if len(m.pluginManager.items) != 1 || !m.pluginManager.items[0].Enabled {
+		t.Fatalf("installed list: %+v", m.pluginManager.items)
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	m = next.(Model)
+	next, cmd2 = m.Update(cmd())
+	m = next.(Model)
+	next, _ = m.Update(cmd2())
+	m = next.(Model)
+	if m.pluginManager.items[0].Enabled {
+		t.Fatal("disable key failed")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	if m.overlay != overlayNone {
+		t.Fatal("escape did not restore reader")
+	}
+}
+
+func TestPluginViewEscapesWithoutChangingArticlePosition(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	m := NewModel(database, config.DefaultConfig(), "v1.0.0", false)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(Model)
+	m.articleCursor = 3
+	m.listOffset = 2
+	m.viewport.YOffset = 4
+	m.overlay = overlayPlugins
+	m.pluginManager = pluginManagerState{mode: "view", items: []db.PluginInstallation{{ID: "dev.example.demo", Enabled: true}}, frame: plugins.ViewFrame{Mode: "declarative", Document: plugins.Document{Version: 1, Root: plugins.Component{Type: "heading", Text: "Plugin dashboard"}}}}
+	if !strings.Contains(m.View(), "Plugin dashboard") {
+		t.Fatal("plugin-owned view missing")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	if m.pluginManager.mode != "list" || m.articleCursor != 3 || m.listOffset != 2 || m.viewport.YOffset != 4 {
+		t.Fatal("return from plugin view changed article state")
+	}
+}

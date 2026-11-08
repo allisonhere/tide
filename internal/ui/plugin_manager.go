@@ -1,0 +1,357 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/allisonhere/tide/internal/db"
+	"github.com/allisonhere/tide/internal/plugins"
+)
+
+type pluginManagerState struct {
+	items   []db.PluginInstallation
+	cursor  int
+	mode    string // list, path, review, remove
+	input   textinput.Model
+	path    string
+	pending plugins.Manifest
+	status  string
+	busy    bool
+	frame   plugins.ViewFrame
+	seq     int
+}
+type pluginManagerMsg struct {
+	op       string
+	items    []db.PluginInstallation
+	manifest plugins.Manifest
+	path     string
+	err      error
+	frame    plugins.ViewFrame
+	seq      int
+}
+
+func (m *Model) SetPluginRuntime(s *plugins.Supervisor, i plugins.Installer) {
+	m.pluginSupervisor = s
+	m.pluginInstaller = i
+}
+
+func (m Model) loadPluginsCmd() tea.Cmd {
+	database := m.db
+	return func() tea.Msg {
+		items, err := database.ListPlugins()
+		return pluginManagerMsg{op: "list", items: items, err: err}
+	}
+}
+func (m Model) inspectPluginCmd(path string) tea.Cmd {
+	return func() tea.Msg {
+		manifest, err := plugins.ReadManifest(path)
+		return pluginManagerMsg{op: "inspect", manifest: manifest, path: path, err: err}
+	}
+}
+func (m Model) installPluginCmd(path string, manifest plugins.Manifest) tea.Cmd {
+	installer := m.pluginInstaller
+	return func() tea.Msg {
+		_, err := installer.InstallDirectory(path, plugins.Approval{Confirmed: true, Permissions: manifest.Permissions})
+		return pluginManagerMsg{op: "install", err: err}
+	}
+}
+func (m Model) togglePluginCmd(p db.PluginInstallation) tea.Cmd {
+	database := m.db
+	supervisor := m.pluginSupervisor
+	return func() tea.Msg {
+		enable := !p.Enabled
+		if err := database.SetPluginEnabled(p.ID, enable); err != nil {
+			return pluginManagerMsg{op: "toggle", err: err}
+		}
+		if supervisor != nil {
+			if enable {
+				p.Enabled = true
+				supervisor.Start(p)
+			} else {
+				supervisor.Stop(p.ID)
+			}
+		}
+		return pluginManagerMsg{op: "toggle"}
+	}
+}
+func (m Model) removePluginCmd(p db.PluginInstallation) tea.Cmd {
+	database := m.db
+	supervisor := m.pluginSupervisor
+	root := m.pluginInstaller.Root
+	return func() tea.Msg {
+		if root == "" {
+			return pluginManagerMsg{op: "remove", err: fmt.Errorf("plugin root unavailable")}
+		}
+		rel, err := filepath.Rel(root, p.Path)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return pluginManagerMsg{op: "remove", err: fmt.Errorf("installed path outside plugin root")}
+		}
+		if supervisor != nil {
+			supervisor.Stop(p.ID)
+		}
+		if err := database.RemovePlugin(p.ID); err != nil {
+			return pluginManagerMsg{op: "remove", err: err}
+		}
+		if err := os.RemoveAll(filepath.Join(root, rel)); err != nil {
+			return pluginManagerMsg{op: "remove", err: err}
+		}
+		return pluginManagerMsg{op: "remove"}
+	}
+}
+func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
+	supervisor := m.pluginSupervisor
+	width, height := max(1, m.width-4), max(1, m.height-4)
+	theme := m.styles.Theme.Name
+	return func() tea.Msg {
+		if supervisor == nil {
+			return pluginManagerMsg{op: "view", seq: seq, err: fmt.Errorf("plugin runtime unavailable")}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if event != "" {
+			if err := supervisor.Call(ctx, id, "view/event", map[string]any{"key": event, "width": width, "height": height, "theme": theme}, nil); err != nil {
+				return pluginManagerMsg{op: "view", seq: seq, err: err}
+			}
+		}
+		var frame plugins.ViewFrame
+		err := supervisor.Call(ctx, id, "view/render", map[string]any{"width": width, "height": height, "theme": theme}, &frame)
+		return pluginManagerMsg{op: "view", seq: seq, frame: frame, err: err}
+	}
+}
+func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd) {
+	m.pluginManager.busy = false
+	if msg.err != nil {
+		m.pluginManager.status = msg.err.Error()
+		return m, nil
+	}
+	switch msg.op {
+	case "view":
+		if msg.seq != m.pluginManager.seq {
+			return m, nil
+		}
+		if msg.err == nil {
+			m.pluginManager.frame = msg.frame
+			m.pluginManager.status = ""
+		} else {
+			m.pluginManager.status = msg.err.Error()
+		}
+		return m, nil
+	case "list":
+		m.pluginManager.items = msg.items
+		if m.pluginManager.cursor >= len(msg.items) {
+			m.pluginManager.cursor = max(0, len(msg.items)-1)
+		}
+	case "inspect":
+		m.pluginManager.pending = msg.manifest
+		m.pluginManager.path = msg.path
+		m.pluginManager.mode = "review"
+		m.pluginManager.status = "Review permissions before installing"
+	case "install", "toggle", "remove":
+		m.pluginManager.mode = "list"
+		m.pluginManager.status = msg.op + " complete"
+		return m, m.loadPluginsCmd()
+	}
+	return m, nil
+}
+func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	s := &m.pluginManager
+	if s.busy {
+		if msg.String() == "esc" {
+			m.overlay = overlayNone
+		}
+		return m, nil
+	}
+	switch s.mode {
+	case "view":
+		switch msg.String() {
+		case "esc", "P":
+			s.mode = "list"
+			s.status = ""
+			return m, nil
+		case "ctrl+c":
+			return m, tea.Quit
+		case "S":
+			m.settings = newSettings(m.cfg, m.settingsUpdateState())
+			m.overlay = overlaySettings
+			return m, nil
+		}
+		if s.cursor >= len(s.items) {
+			s.mode = "list"
+			return m, nil
+		}
+		s.seq++
+		s.busy = true
+		return m, m.renderPluginViewCmd(s.items[s.cursor].ID, s.seq, msg.String())
+	case "path":
+		if msg.String() == "esc" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "enter" {
+			path := strings.TrimSpace(s.input.Value())
+			if path == "" {
+				s.status = "Enter a local plugin directory"
+				return m, nil
+			}
+			s.busy = true
+			return m, m.inspectPluginCmd(path)
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
+	case "review":
+		if msg.String() == "esc" || msg.String() == "n" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "y" {
+			s.busy = true
+			return m, m.installPluginCmd(s.path, s.pending)
+		}
+		return m, nil
+	case "remove":
+		if msg.String() == "esc" || msg.String() == "n" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "y" && s.cursor < len(s.items) {
+			s.busy = true
+			return m, m.removePluginCmd(s.items[s.cursor])
+		}
+		return m, nil
+	}
+	switch msg.String() {
+	case "esc", "P":
+		m.overlay = overlayNone
+	case "j", "down":
+		if s.cursor < len(s.items)-1 {
+			s.cursor++
+		}
+	case "k", "up":
+		if s.cursor > 0 {
+			s.cursor--
+		}
+	case "i":
+		s.input = textinput.New()
+		s.input.Placeholder = "/path/to/plugin"
+		s.input.Width = max(20, min(60, m.width-8))
+		s.input.Focus()
+		s.mode = "path"
+		s.status = "Install from a local plugin directory"
+	case "e", " ":
+		if s.cursor < len(s.items) {
+			s.busy = true
+			return m, m.togglePluginCmd(s.items[s.cursor])
+		}
+	case "d":
+		if s.cursor < len(s.items) {
+			s.mode = "remove"
+		}
+	case "r":
+		s.busy = true
+		return m, m.loadPluginsCmd()
+	case "enter":
+		if s.cursor < len(s.items) && s.items[s.cursor].Enabled {
+			s.mode = "view"
+			s.seq++
+			s.busy = true
+			return m, m.renderPluginViewCmd(s.items[s.cursor].ID, s.seq, "")
+		}
+	}
+	return m, nil
+}
+func (m Model) renderPluginManager() string {
+	s := m.pluginManager
+	if s.mode == "view" {
+		return m.renderPluginView()
+	}
+	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
+	if accent == "" {
+		accent = fg
+	}
+	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
+	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
+	var lines []string
+	lines = append(lines, heading.Render("TIDE  /  PLUGINS"), dim.Render("Installed   ·   Discover and updates coming later"), "")
+	if len(s.items) == 0 {
+		lines = append(lines, "No plugins installed.", "")
+	}
+	for idx, p := range s.items {
+		mark := "  "
+		if idx == s.cursor {
+			mark = "› "
+		}
+		state := "disabled"
+		if p.Enabled {
+			state = "enabled"
+		}
+		row := fmt.Sprintf("%s%-38s  %-12s  %s", mark, p.ID, p.Version, state)
+		if idx == s.cursor {
+			row = heading.Render(row)
+		}
+		lines = append(lines, row)
+	}
+	if len(s.items) > 0 && s.cursor < len(s.items) {
+		p := s.items[s.cursor]
+		lines = append(lines, "", heading.Render("DETAILS"), "Package  "+p.Path, "Installed  "+p.InstalledAt.Format("2006-01-02"))
+		if p.LastError != "" {
+			lines = append(lines, "Error  "+p.LastError)
+		}
+	}
+	lines = append(lines, "")
+	switch s.mode {
+	case "path":
+		lines = append(lines, heading.Render("LOCAL DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
+	case "review":
+		lines = append(lines, heading.Render("INSTALL "+s.pending.Name+"  "+s.pending.Version), s.pending.Description, "Author  "+s.pending.Author, "License  "+s.pending.License, "Permissions  "+strings.Join(s.pending.Permissions, ", "), "Native plugins run as your user; permissions only limit Tide API access.", "y approve and install  ·  n cancel")
+	case "remove":
+		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
+	default:
+		lines = append(lines, dim.Render("i install local  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
+	}
+	if s.status != "" {
+		lines = append(lines, "", s.status)
+	}
+	if s.busy {
+		lines = append(lines, "Working…")
+	}
+	content := strings.Join(lines, "\n")
+	content = clampView(content, max(1, m.width-4), max(1, m.height-2), bg)
+	return lipgloss.NewStyle().Width(max(1, m.width-4)).Height(max(1, m.height-2)).Background(bg).Foreground(fg).Padding(1, 2).Render(content)
+}
+func (m Model) renderPluginView() string {
+	s := m.pluginManager
+	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
+	width, height := max(1, m.width-4), max(1, m.height-4)
+	var body string
+	var err error
+	switch s.frame.Mode {
+	case "declarative":
+		body, err = plugins.RenderDocument(s.frame.Document, width, fg, bg, accent)
+	case "canvas":
+		body, err = plugins.RenderCanvas(s.frame.Canvas, width, height, fg, bg)
+	default:
+		err = fmt.Errorf("plugin has not rendered a supported view")
+	}
+	if err != nil {
+		body = err.Error()
+	}
+	if s.status != "" {
+		body = s.status + "\n" + body
+	}
+	footer := "Esc exit view  ·  S settings  ·  Ctrl+C quit"
+	if s.cursor < len(s.items) {
+		footer = s.items[s.cursor].ID + "  ·  " + footer
+	}
+	frame := body + "\n" + footer
+	frame = clampView(frame, m.width, m.height, bg)
+	return lipgloss.NewStyle().Width(m.width).Height(m.height).Background(bg).Foreground(fg).Render(frame)
+}

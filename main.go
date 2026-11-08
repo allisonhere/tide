@@ -90,6 +90,10 @@ func run() (code int, restartExec string) {
 
 	// --preview-manual-update: open Settings on Updates with a demo manual-install command (dev UI).
 	model := ui.NewModel(database, cfg, resolvedVersion(), previewManualUpdate)
+	pluginRoot, err := plugins.DefaultRoot()
+	if err == nil {
+		model.SetPluginRuntime(pluginSupervisor, plugins.Installer{Root: pluginRoot, Store: database})
+	}
 
 	// Article images: detect terminal graphics support once, before Bubble Tea
 	// takes over the terminal. The active probe only runs when the feature is
