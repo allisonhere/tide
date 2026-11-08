@@ -90,3 +90,52 @@ func TestInstallDirectoryRejectsSymlink(t *testing.T) {
 		t.Fatal("accepted symlink")
 	}
 }
+
+func TestUpdatePreservesDisabledStateAndRollback(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	installer := Installer{Root: t.TempDir(), Store: database}
+	source := packageFixture(t)
+	approval := Approval{Confirmed: true, Permissions: []string{"storage"}}
+	first, err := installer.InstallDirectory(source, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetPluginEnabled(first.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(source, ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Version = "1.2.4"
+	data, _ = json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(source, ManifestName), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := installer.InstallDirectory(source, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Enabled || updated.Version != "1.2.4" {
+		t.Fatalf("updated: %+v", updated)
+	}
+	if _, err := installer.Rollback(updated, first.Version, Approval{Confirmed: true}); err == nil {
+		t.Fatal("rollback skipped permission review")
+	}
+	restored, err := installer.Rollback(updated, first.Version, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Enabled || restored.Version != first.Version || restored.Path != first.Path {
+		t.Fatalf("rollback: %+v", restored)
+	}
+}

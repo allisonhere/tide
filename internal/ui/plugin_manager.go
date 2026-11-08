@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,6 +37,8 @@ type pluginManagerState struct {
 	selectedRelease  plugins.CatalogRelease
 	selectedArtifact plugins.Artifact
 	selectedCatalog  plugins.CatalogPlugin
+	rollbackTarget   string
+	rollbackManifest plugins.Manifest
 }
 type pluginManagerMsg struct {
 	op       string
@@ -90,10 +93,33 @@ func (m Model) saveRegistryAndFetchCmd() tea.Cmd {
 }
 func (m Model) installCatalogPluginCmd(selected plugins.CatalogPlugin, release plugins.CatalogRelease, artifact plugins.Artifact) tea.Cmd {
 	installer := m.pluginInstaller
+	database := m.db
+	supervisor := m.pluginSupervisor
 	return func() tea.Msg {
+		var previous *db.PluginInstallation
+		items, err := database.ListPlugins()
+		if err != nil {
+			return pluginManagerMsg{op: "install", err: err}
+		}
+		for _, item := range items {
+			if item.ID == selected.ID {
+				copy := item
+				previous = &copy
+				break
+			}
+		}
+		if previous != nil && supervisor != nil {
+			supervisor.Stop(previous.ID)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		_, err := installer.InstallArtifact(ctx, artifact, selected.ID, release.Version, plugins.Approval{Confirmed: true, Permissions: selected.Permissions})
+		installed, err := installer.InstallArtifact(ctx, artifact, selected.ID, release.Version, plugins.Approval{Confirmed: true, Permissions: selected.Permissions})
+		if err != nil && previous != nil && previous.Enabled && supervisor != nil {
+			supervisor.Start(*previous)
+		}
+		if err == nil && installed.Enabled && supervisor != nil {
+			supervisor.Start(installed)
+		}
 		return pluginManagerMsg{op: "install", err: err}
 	}
 }
@@ -101,6 +127,45 @@ func (m Model) inspectPluginCmd(path string) tea.Cmd {
 	return func() tea.Msg {
 		manifest, err := plugins.ReadManifest(path)
 		return pluginManagerMsg{op: "inspect", manifest: manifest, path: path, err: err}
+	}
+}
+func (m Model) inspectRollbackCmd(p db.PluginInstallation) tea.Cmd {
+	root := m.pluginInstaller.Root
+	return func() tea.Msg {
+		entries, err := os.ReadDir(filepath.Join(root, p.ID))
+		if err != nil {
+			return pluginManagerMsg{op: "rollback_inspect", err: err}
+		}
+		var versions []string
+		for _, entry := range entries {
+			if entry.IsDir() && entry.Name() != p.Version && !strings.HasPrefix(entry.Name(), ".") {
+				versions = append(versions, entry.Name())
+			}
+		}
+		if len(versions) == 0 {
+			return pluginManagerMsg{op: "rollback_inspect", err: fmt.Errorf("no previous package version available")}
+		}
+		sort.Slice(versions, func(i, j int) bool { return versions[i] > versions[j] })
+		target := versions[0]
+		manifest, err := plugins.ReadManifest(filepath.Join(root, p.ID, target))
+		return pluginManagerMsg{op: "rollback_inspect", manifest: manifest, path: target, err: err}
+	}
+}
+func (m Model) rollbackPluginCmd(p db.PluginInstallation, version string, manifest plugins.Manifest) tea.Cmd {
+	installer := m.pluginInstaller
+	supervisor := m.pluginSupervisor
+	return func() tea.Msg {
+		if supervisor != nil {
+			supervisor.Stop(p.ID)
+		}
+		activated, err := installer.Rollback(p, version, plugins.Approval{Confirmed: true, Permissions: manifest.Permissions})
+		if err != nil && p.Enabled && supervisor != nil {
+			supervisor.Start(p)
+		}
+		if err == nil && activated.Enabled && supervisor != nil {
+			supervisor.Start(activated)
+		}
+		return pluginManagerMsg{op: "rollback", err: err}
 	}
 }
 func (m Model) inspectExportRootCmd(path string) tea.Cmd {
@@ -125,8 +190,31 @@ func (m Model) approveExportRootCmd(id, path string) tea.Cmd {
 }
 func (m Model) installPluginCmd(path string, manifest plugins.Manifest) tea.Cmd {
 	installer := m.pluginInstaller
+	database := m.db
+	supervisor := m.pluginSupervisor
 	return func() tea.Msg {
-		_, err := installer.InstallDirectory(path, plugins.Approval{Confirmed: true, Permissions: manifest.Permissions})
+		var previous *db.PluginInstallation
+		items, err := database.ListPlugins()
+		if err != nil {
+			return pluginManagerMsg{op: "install", err: err}
+		}
+		for _, item := range items {
+			if item.ID == manifest.ID {
+				copy := item
+				previous = &copy
+				break
+			}
+		}
+		if previous != nil && supervisor != nil {
+			supervisor.Stop(previous.ID)
+		}
+		installed, err := installer.InstallDirectory(path, plugins.Approval{Confirmed: true, Permissions: manifest.Permissions})
+		if err != nil && previous != nil && previous.Enabled && supervisor != nil {
+			supervisor.Start(*previous)
+		}
+		if err == nil && installed.Enabled && supervisor != nil {
+			supervisor.Start(installed)
+		}
 		return pluginManagerMsg{op: "install", err: err}
 	}
 }
@@ -237,6 +325,11 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		m.pluginManager.selectedArtifact = artifact
 		m.pluginManager.mode = "catalog_review"
 		m.pluginManager.status = "Review this GitHub release before installation"
+	case "rollback_inspect":
+		m.pluginManager.rollbackTarget = msg.path
+		m.pluginManager.rollbackManifest = msg.manifest
+		m.pluginManager.mode = "rollback_review"
+		m.pluginManager.status = "Review previous package permissions before rollback"
 	case "view":
 		if msg.seq != m.pluginManager.seq {
 			return m, nil
@@ -265,7 +358,7 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 	case "export_approve":
 		m.pluginManager.mode = "list"
 		m.pluginManager.status = "Export directory approved"
-	case "install", "toggle", "remove":
+	case "install", "toggle", "remove", "rollback":
 		m.pluginManager.mode = "list"
 		m.pluginManager.status = msg.op + " complete"
 		return m, m.loadPluginsCmd()
@@ -348,6 +441,16 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		s.input, cmd = s.input.Update(msg)
 		return m, cmd
+	case "rollback_review":
+		if msg.String() == "esc" || msg.String() == "n" {
+			s.mode = "list"
+			return m, nil
+		}
+		if msg.String() == "y" && s.cursor < len(s.items) {
+			s.busy = true
+			return m, m.rollbackPluginCmd(s.items[s.cursor], s.rollbackTarget, s.rollbackManifest)
+		}
+		return m, nil
 	case "catalog_search":
 		if msg.String() == "esc" {
 			s.mode = "catalog"
@@ -492,6 +595,11 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.input.Focus()
 		s.mode = "github_url"
 		s.status = "Inspect a published GitHub plugin release"
+	case "b":
+		if s.cursor < len(s.items) {
+			s.busy = true
+			return m, m.inspectRollbackCmd(s.items[s.cursor])
+		}
 	case "g":
 		if s.cursor < len(s.items) {
 			s.input = textinput.New()
@@ -572,6 +680,8 @@ func (m Model) renderPluginManager() string {
 		lines = append(lines, heading.Render("REGISTRY URL"), s.input.View(), "Enter save and browse  ·  Esc cancel")
 	case "github_url":
 		lines = append(lines, heading.Render("GITHUB REPOSITORY"), s.input.View(), "Enter inspect published release  ·  Esc cancel")
+	case "rollback_review":
+		lines = append(lines, heading.Render("ROLL BACK TO "+s.rollbackTarget+"?"), "Plugin  "+s.rollbackManifest.Name, "Permissions  "+strings.Join(s.rollbackManifest.Permissions, ", "), "y activate previous package  ·  n cancel")
 	case "export_path":
 		lines = append(lines, heading.Render("EXPORT DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
 	case "export_review":
@@ -581,7 +691,7 @@ func (m Model) renderPluginManager() string {
 	case "remove":
 		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
 	default:
-		lines = append(lines, dim.Render("c discover  ·  h GitHub  ·  u registry  ·  i local  ·  g export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
+		lines = append(lines, dim.Render("c discover  ·  h GitHub  ·  u registry  ·  i local  ·  b rollback  ·  g export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
 	}
 	if s.status != "" {
 		lines = append(lines, "", s.status)

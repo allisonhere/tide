@@ -46,6 +46,21 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 	if i.Store == nil || i.Root == "" {
 		return zero, errors.New("installer not configured")
 	}
+	enabled := true
+	if existingStore, ok := i.Store.(interface {
+		ListPlugins() ([]db.PluginInstallation, error)
+	}); ok {
+		items, err := existingStore.ListPlugins()
+		if err != nil {
+			return zero, err
+		}
+		for _, item := range items {
+			if item.ID == manifest.ID {
+				enabled = item.Enabled
+				break
+			}
+		}
+	}
 	parent := filepath.Join(i.Root, manifest.ID)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return zero, err
@@ -77,7 +92,7 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 	if err := os.Rename(stage, target); err != nil {
 		return zero, err
 	}
-	install := db.PluginInstallation{ID: manifest.ID, Version: manifest.Version, Path: target, Enabled: true, InstalledAt: time.Now()}
+	install := db.PluginInstallation{ID: manifest.ID, Version: manifest.Version, Path: target, Enabled: enabled, InstalledAt: time.Now()}
 	if err := i.Store.InstallPlugin(install, approval.Permissions); err != nil {
 		_ = os.RemoveAll(target)
 		return zero, err
@@ -101,6 +116,41 @@ func samePermissions(want, got []string) bool {
 		}
 	}
 	return true
+}
+
+// Rollback activates an already installed, reviewed package version. Package
+// directories remain intact after updates so rollback needs no network access.
+func (i Installer) Rollback(current db.PluginInstallation, version string, approval Approval) (db.PluginInstallation, error) {
+	if !approval.Confirmed {
+		return db.PluginInstallation{}, errors.New("rollback requires explicit approval")
+	}
+	if !semver.MatchString(version) || i.Root == "" || i.Store == nil {
+		return db.PluginInstallation{}, errors.New("invalid rollback target")
+	}
+	target := filepath.Join(i.Root, current.ID, version)
+	manifest, err := ReadManifest(target)
+	if err != nil {
+		return db.PluginInstallation{}, err
+	}
+	if manifest.ID != current.ID || manifest.Version != version || !samePermissions(manifest.Permissions, approval.Permissions) {
+		return db.PluginInstallation{}, errors.New("rollback manifest or permissions differ from approval")
+	}
+	entry, ok := manifest.Entrypoints[runtime.GOOS+"/"+runtime.GOARCH]
+	if !ok {
+		return db.PluginInstallation{}, errors.New("rollback package does not support this platform")
+	}
+	info, err := os.Lstat(filepath.Join(target, entry))
+	if err != nil {
+		return db.PluginInstallation{}, err
+	}
+	if !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode()&0111 == 0 {
+		return db.PluginInstallation{}, errors.New("rollback executable is invalid")
+	}
+	activated := db.PluginInstallation{ID: current.ID, Version: version, Path: target, Enabled: current.Enabled, InstalledAt: time.Now()}
+	if err := i.Store.InstallPlugin(activated, approval.Permissions); err != nil {
+		return db.PluginInstallation{}, err
+	}
+	return activated, nil
 }
 
 func copyPackage(source, dest string) error {
