@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"os/exec"
+	"runtime"
 
 	"github.com/allisonhere/tide/internal/db"
 )
@@ -30,6 +33,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		Starred bool   `json:"starred"`
 		Query   string `json:"query"`
 		Limit   int    `json:"limit"`
+		URL     string `json:"url"`
 	}
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -40,6 +44,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		"host/articles.get": "articles.metadata.read", "host/articles.search": "articles.metadata.read",
 		"host/articles.read": "articles.state.write", "host/articles.star": "articles.state.write",
 		"host/feeds.list": "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
+		"host/browser.open": "browser.open",
 	}[method]
 	if permission == "" {
 		return nil, &RPCError{Code: -32601, Message: "unknown host method"}
@@ -102,6 +107,25 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		return nil, hostError(h.DB.PutPluginValue(h.PluginID, p.Key, p.Value))
 	case "host/storage.delete":
 		return nil, hostError(h.DB.DeletePluginValue(h.PluginID, p.Key))
+	case "host/browser.open":
+		parsed, err := url.Parse(p.URL)
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+			return nil, &RPCError{Code: -32602, Message: "invalid browser URL"}
+		}
+		var cmd *exec.Cmd
+		switch runtime.GOOS {
+		case "windows":
+			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", p.URL)
+		case "darwin":
+			cmd = exec.Command("open", p.URL)
+		default:
+			cmd = exec.Command("xdg-open", p.URL)
+		}
+		if err := cmd.Start(); err != nil {
+			return nil, hostError(err)
+		}
+		go cmd.Wait()
+		return nil, nil
 	}
 	return nil, &RPCError{Code: -32601, Message: "unknown host method"}
 }

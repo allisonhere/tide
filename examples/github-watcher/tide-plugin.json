@@ -1,0 +1,20 @@
+{
+  "id": "dev.tide.github-watcher",
+  "name": "GitHub Watcher",
+  "description": "Follow public repositories, releases, issues, pull requests, and activity",
+  "author": "Tide contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/allisonhere/tide",
+  "version": "0.1.0",
+  "api_range": "1.x",
+  "tide_range": ">=0.1.0",
+  "entrypoints": {
+    "linux/amd64": "bin/github-watcher",
+    "linux/arm64": "bin/github-watcher",
+    "windows/amd64": "bin/github-watcher.exe"
+  },
+  "permissions": ["network", "storage", "browser.open"],
+  "capabilities": ["view"],
+  "events": [],
+  "ui": [{"id":"dashboard","title":"GitHub Watcher","mode":"canvas"}]
+}

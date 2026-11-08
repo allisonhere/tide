@@ -34,6 +34,7 @@ Plugins initiate JSON-RPC requests on their stdout. Tide currently implements:
 | `host/storage.get` | `storage` | `{"key":"name"}` |
 | `host/storage.put` | `storage` | `{"key":"name","value":"base64-bytes"}` |
 | `host/storage.delete` | `storage` | `{"key":"name"}` |
+| `host/browser.open` | `browser.open` | `{"url":"https://..."}` |
 
 Article body and summary are omitted unless `articles.content.read` is also granted. Storage is namespaced by the plugin ID. Permission failures use code `-32001`; missing rows use `-32004`; unknown methods use `-32601`; invalid parameters use `-32602`; internal errors use `-32603`; overload uses `-32000`.
 
