@@ -31,6 +31,15 @@ func TestManifestValidation(t *testing.T) {
 		t.Fatal("accepted non-domain ID")
 	}
 }
+func TestReadManifestRejectsOversize(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), make([]byte, 1<<20+1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadManifest(dir); err == nil {
+		t.Fatal("accepted oversized manifest")
+	}
+}
 func TestBrokerExportPath(t *testing.T) {
 	root := t.TempDir()
 	b := NewBroker()

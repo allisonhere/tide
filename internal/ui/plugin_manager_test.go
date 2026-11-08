@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,71 @@ import (
 	"github.com/allisonhere/tide/internal/plugins"
 	tea "github.com/charmbracelet/bubbletea"
 )
+
+func TestPluginManagerLocalArchiveInstall(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	manifest := plugins.Manifest{ID: "dev.example.archive", Name: "Archive", Description: "A test plugin", Author: "Example", License: "MIT", Version: "1.0.0", APIRange: "1.x", TideRange: ">=0.1.0", Entrypoints: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: "run"}, Permissions: []string{"storage"}}
+	data, _ := json.Marshal(manifest)
+	archivePath := filepath.Join(t.TempDir(), "plugin.zip")
+	file, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	for _, entry := range []struct {
+		name string
+		data []byte
+		mode os.FileMode
+	}{{plugins.ManifestName, data, 0600}, {"run", []byte("binary"), 0700}} {
+		header := &zip.FileHeader{Name: entry.name, Method: zip.Deflate}
+		header.SetMode(entry.mode)
+		out, err := writer.CreateHeader(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := out.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(database, config.DefaultConfig(), "v1.0.0", false)
+	m.SetPluginRuntime(nil, plugins.Installer{Root: t.TempDir(), Store: database})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("i")})
+	m = next.(Model)
+	m.pluginManager.input.SetValue(archivePath)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if m.pluginManager.mode != "review" || m.pluginManager.archiveSHA == "" {
+		t.Fatal("archive review missing")
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m = next.(Model)
+	next, cmd = m.Update(cmd())
+	m = next.(Model)
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if len(m.pluginManager.items) != 1 || m.pluginManager.items[0].ID != manifest.ID {
+		t.Fatalf("archive install: %+v", m.pluginManager.items)
+	}
+}
 
 func TestPluginManagerCatalogKeys(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

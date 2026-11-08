@@ -97,6 +97,39 @@ func (i Installer) InstallArchiveFile(archivePath, expectedSHA, id, version stri
 	}
 	return i.InstallDirectory(stage, approval)
 }
+
+// InspectArchiveFile returns the package manifest and checksum for permission
+// review. InstallArchiveFile rechecks the checksum after approval, so a local
+// archive replaced between inspection and installation is refused.
+func InspectArchiveFile(archivePath string) (Manifest, string, error) {
+	var zero Manifest
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return zero, "", err
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(file, 100<<20+1))
+	_ = file.Close()
+	if err != nil {
+		return zero, "", err
+	}
+	if n > 100<<20 {
+		return zero, "", errors.New("artifact exceeds 100 MiB")
+	}
+	stage, err := os.MkdirTemp("", "tide-plugin-review-*")
+	if err != nil {
+		return zero, "", err
+	}
+	defer os.RemoveAll(stage)
+	if err := extractZIP(archivePath, stage); err != nil {
+		return zero, "", err
+	}
+	manifest, err := ReadManifest(stage)
+	if err != nil {
+		return zero, "", err
+	}
+	return manifest, hex.EncodeToString(hash.Sum(nil)), nil
+}
 func extractZIP(archivePath, dest string) error {
 	r, err := zip.OpenReader(archivePath)
 	if err != nil {

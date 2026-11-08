@@ -35,6 +35,8 @@ The version 1 document is `{ "version": 1, "plugins": [...] }`. Each plugin entr
 
 The example checksum is illustrative. Publishers must replace it with the SHA-256 of the actual ZIP. The ZIP root must contain `tide-plugin.json` and the executable named in its `entrypoints` for the selected platform. Tide checks the checksum, package identity, version, permissions, executable, archive paths, symlinks, file count, and expanded size. It then installs through a staged managed copy. No install script or source build is executed.
 
+For a private local archive, press `P` → `i` and enter the absolute path to a `.zip`. Tide extracts it into a temporary review directory, shows its manifest permissions and SHA-256, then rechecks that checksum after approval. The same manager input also accepts an unpacked local directory.
+
 GitHub installation (`P`, then `h`) accepts a `https://github.com/owner/repository` URL. The default branch must contain a valid `tide-plugin.json`. The latest published release must have a matching version tag and an asset named `tide-plugin-<os>-<arch>.zip` with GitHub's `sha256:` digest metadata. Tide checks the downloaded ZIP against that digest and its internal manifest. A source-only repository, release without digest, or repository without a compatible asset is rejected. This deliberately narrows what counts as installable; it does not assert that GitHub's digest independently authenticates a publisher.
 
 Native plugins execute with the user's OS account. Host API permissions limit Tide-mediated operations but do not sandbox the executable's own filesystem or network access. Install only code you trust. Registry and GitHub inspection are asynchronous and bounded; installation requires a separate `y` approval in the TUI.

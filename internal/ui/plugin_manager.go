@@ -25,6 +25,7 @@ type pluginManagerState struct {
 	mode             string // list, path, review, remove
 	input            textinput.Model
 	path             string
+	archiveSHA       string
 	exportPath       string
 	pending          plugins.Manifest
 	status           string
@@ -45,6 +46,7 @@ type pluginManagerMsg struct {
 	items    []db.PluginInstallation
 	manifest plugins.Manifest
 	path     string
+	checksum string
 	err      error
 	frame    plugins.ViewFrame
 	seq      int
@@ -125,6 +127,10 @@ func (m Model) installCatalogPluginCmd(selected plugins.CatalogPlugin, release p
 }
 func (m Model) inspectPluginCmd(path string) tea.Cmd {
 	return func() tea.Msg {
+		if strings.EqualFold(filepath.Ext(path), ".zip") {
+			manifest, checksum, err := plugins.InspectArchiveFile(path)
+			return pluginManagerMsg{op: "inspect", manifest: manifest, path: path, checksum: checksum, err: err}
+		}
 		manifest, err := plugins.ReadManifest(path)
 		return pluginManagerMsg{op: "inspect", manifest: manifest, path: path, err: err}
 	}
@@ -188,7 +194,7 @@ func (m Model) approveExportRootCmd(id, path string) tea.Cmd {
 		return pluginManagerMsg{op: "export_approve", err: err}
 	}
 }
-func (m Model) installPluginCmd(path string, manifest plugins.Manifest) tea.Cmd {
+func (m Model) installPluginCmd(path string, manifest plugins.Manifest, archiveSHA string) tea.Cmd {
 	installer := m.pluginInstaller
 	database := m.db
 	supervisor := m.pluginSupervisor
@@ -208,7 +214,13 @@ func (m Model) installPluginCmd(path string, manifest plugins.Manifest) tea.Cmd 
 		if previous != nil && supervisor != nil {
 			supervisor.Stop(previous.ID)
 		}
-		installed, err := installer.InstallDirectory(path, plugins.Approval{Confirmed: true, Permissions: manifest.Permissions})
+		approval := plugins.Approval{Confirmed: true, Permissions: manifest.Permissions}
+		var installed db.PluginInstallation
+		if archiveSHA != "" {
+			installed, err = installer.InstallArchiveFile(path, archiveSHA, manifest.ID, manifest.Version, approval)
+		} else {
+			installed, err = installer.InstallDirectory(path, approval)
+		}
 		if err != nil && previous != nil && previous.Enabled && supervisor != nil {
 			supervisor.Start(*previous)
 		}
@@ -349,6 +361,7 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 	case "inspect":
 		m.pluginManager.pending = msg.manifest
 		m.pluginManager.path = msg.path
+		m.pluginManager.archiveSHA = msg.checksum
 		m.pluginManager.mode = "review"
 		m.pluginManager.status = "Review permissions before installing"
 	case "export_inspect":
@@ -543,7 +556,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if msg.String() == "y" {
 			s.busy = true
-			return m, m.installPluginCmd(s.path, s.pending)
+			return m, m.installPluginCmd(s.path, s.pending, s.archiveSHA)
 		}
 		return m, nil
 	case "remove":
@@ -574,7 +587,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.input.Width = max(20, min(60, m.width-8))
 		s.input.Focus()
 		s.mode = "path"
-		s.status = "Install from a local plugin directory"
+		s.status = "Install from a local plugin directory or ZIP"
 	case "c":
 		if m.cfg.Plugins.RegistryURL == "" {
 			s.status = "Set a registry URL with u"
@@ -668,6 +681,17 @@ func (m Model) renderPluginManager() string {
 	if len(s.items) > 0 && s.cursor < len(s.items) {
 		p := s.items[s.cursor]
 		lines = append(lines, "", heading.Render("DETAILS"), "Package  "+p.Path, "Installed  "+p.InstalledAt.Format("2006-01-02"))
+		if m.pluginSupervisor != nil {
+			for _, state := range m.pluginSupervisor.States() {
+				if state.ID == p.ID {
+					lines = append(lines, fmt.Sprintf("Runtime  %s   Restarts  %d", state.Status, state.Restarts))
+					if !state.LastStarted.IsZero() {
+						lines = append(lines, "Last started  "+state.LastStarted.Format("2006-01-02 15:04:05"))
+					}
+					break
+				}
+			}
+		}
 		if p.LastError != "" {
 			lines = append(lines, "Error  "+p.LastError)
 		}
@@ -675,7 +699,7 @@ func (m Model) renderPluginManager() string {
 	lines = append(lines, "")
 	switch s.mode {
 	case "path":
-		lines = append(lines, heading.Render("LOCAL DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
+		lines = append(lines, heading.Render("LOCAL DIRECTORY OR ZIP"), s.input.View(), "Enter inspect  ·  Esc cancel")
 	case "registry_url":
 		lines = append(lines, heading.Render("REGISTRY URL"), s.input.View(), "Enter save and browse  ·  Esc cancel")
 	case "github_url":
@@ -688,6 +712,9 @@ func (m Model) renderPluginManager() string {
 		lines = append(lines, heading.Render("APPROVE EXPORT DIRECTORY?"), s.exportPath, "This plugin can create Markdown files anywhere beneath this directory.", "y approve  ·  n cancel")
 	case "review":
 		lines = append(lines, heading.Render("INSTALL "+s.pending.Name+"  "+s.pending.Version), s.pending.Description, "Author  "+s.pending.Author, "License  "+s.pending.License, "Permissions  "+strings.Join(s.pending.Permissions, ", "), "Native plugins run as your user; permissions only limit Tide API access.", "y approve and install  ·  n cancel")
+		if s.archiveSHA != "" {
+			lines = append(lines, "ZIP SHA-256  "+s.archiveSHA)
+		}
 	case "remove":
 		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
 	default:

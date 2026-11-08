@@ -54,6 +54,10 @@ func TestArchiveInstallChecksumAndPaths(t *testing.T) {
 	m.Entrypoints = map[string]string{runtime.GOOS + "/" + runtime.GOARCH: "bin/plugin"}
 	data, _ := json.Marshal(m)
 	path, sum := fixtureZIP(t, []zipEntry{{ManifestName, data, 0600}, {"bin/plugin", []byte("binary"), 0700}})
+	inspected, inspectedSum, err := InspectArchiveFile(path)
+	if err != nil || inspected.ID != m.ID || inspectedSum != sum {
+		t.Fatalf("inspect: %+v %q %v", inspected, inspectedSum, err)
+	}
 	store := &fakeInstallerStore{}
 	installer := Installer{Root: t.TempDir(), Store: store}
 	approval := Approval{Confirmed: true}
@@ -68,6 +72,9 @@ func TestArchiveInstallChecksumAndPaths(t *testing.T) {
 		t.Fatalf("install: %+v", installed)
 	}
 	badPath, badSum := fixtureZIP(t, []zipEntry{{"../escape", []byte("bad"), 0600}})
+	if _, _, err := InspectArchiveFile(badPath); err == nil {
+		t.Fatal("inspection accepted traversal")
+	}
 	if _, err := installer.InstallArchiveFile(badPath, badSum, m.ID, m.Version, approval); err == nil {
 		t.Fatal("archive traversal accepted")
 	}

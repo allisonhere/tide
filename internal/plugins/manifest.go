@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -63,7 +64,19 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return m, m.Validate()
 }
 func ReadManifest(dir string) (Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(dir, ManifestName))
+	file, err := os.Open(filepath.Join(dir, ManifestName))
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return Manifest{}, err
+	}
+	if info.Size() > 1<<20 {
+		return Manifest{}, errors.New("manifest exceeds 1 MiB")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	if err != nil {
 		return Manifest{}, err
 	}

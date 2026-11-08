@@ -125,7 +125,7 @@ const sha256Size = 32
 
 func validArtifactURL(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Host != "" && (u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")))
+	return err == nil && u.Host != "" && u.User == nil && u.Fragment == "" && (u.Scheme == "https" || (u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1")))
 }
 func secureHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, CheckRedirect: func(req *http.Request, _ []*http.Request) error {
@@ -141,7 +141,7 @@ func secureHTTPClient(timeout time.Duration) *http.Client {
 }
 func FetchRegistry(ctx context.Context, rawURL string) (Registry, error) {
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) {
+	if err != nil || !validArtifactURL(rawURL) || u.RawQuery != "" {
 		return Registry{}, errors.New("registry URL must use HTTPS (localhost HTTP allowed)")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
