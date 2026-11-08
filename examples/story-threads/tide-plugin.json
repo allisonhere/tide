@@ -13,7 +13,7 @@
     "linux/arm64": "bin/story-threads",
     "windows/amd64": "bin/story-threads.exe"
   },
-  "permissions": ["articles.metadata.read", "articles.content.read", "storage", "browser.open"],
+  "permissions": ["articles.metadata.read", "articles.content.read", "articles.open", "storage"],
   "capabilities": ["view", "article.grouping"],
   "events": ["feed.refreshed"],
   "ui": [{"id":"threads","title":"Story Threads","mode":"canvas"}]

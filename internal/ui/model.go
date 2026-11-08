@@ -339,6 +339,9 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 
 func (m Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.loadFeedsCmd()}
+	if cmd := m.nextPluginActionCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	if !m.previewManualUpdateUI {
 		if cmd := m.maybeCheckForUpdatesCmd(false); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -374,6 +377,18 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case pluginManagerMsg:
 		return m.handlePluginManagerMsg(msg)
+	case plugins.UIAction:
+		next := m.nextPluginActionCmd()
+		if msg.ArticleID <= 0 {
+			return m, next
+		}
+		article, err := m.db.GetArticleByID(msg.ArticleID)
+		if err != nil {
+			m.setStatus("plugin article no longer exists", true)
+			return m, next
+		}
+		m.focused = paneContent
+		return m, tea.Batch(next, m.openSearchResult(db.SearchResult{Article: article}))
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width

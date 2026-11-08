@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -37,6 +38,17 @@ func TestHostPermissionBroker(t *testing.T) {
 	}
 	if err := database.GrantPluginPermission(id, "articles.metadata.read"); err != nil {
 		t.Fatal(err)
+	}
+	opened := int64(0)
+	h.OpenArticle = func(_ context.Context, articleID int64) error { opened = articleID; return nil }
+	if _, rpcErr := h.Handler(t.Context(), "host/articles.open", params); rpcErr == nil || rpcErr.Code != -32001 {
+		t.Fatalf("open without grant: %v", rpcErr)
+	}
+	if err := database.GrantPluginPermission(id, "articles.open"); err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := h.Handler(t.Context(), "host/articles.open", params); rpcErr != nil || opened != articles[0].ID {
+		t.Fatalf("open action: %d %v", opened, rpcErr)
 	}
 	got, rpcErr := h.Handler(t.Context(), "host/articles.get", params)
 	if rpcErr != nil {

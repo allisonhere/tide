@@ -58,6 +58,13 @@ func (m *Model) SetPluginRuntime(s *plugins.Supervisor, i plugins.Installer) {
 	m.pluginSupervisor = s
 	m.pluginInstaller = i
 }
+func (m Model) nextPluginActionCmd() tea.Cmd {
+	if m.pluginSupervisor == nil {
+		return nil
+	}
+	actions := m.pluginSupervisor.Actions()
+	return func() tea.Msg { return <-actions }
+}
 
 func (m Model) loadPluginsCmd() tea.Cmd {
 	database := m.db

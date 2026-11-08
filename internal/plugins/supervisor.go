@@ -26,6 +26,13 @@ type RunningState struct {
 	LastStarted time.Time
 }
 
+// UIAction is a host-owned navigation request. Plugins never mutate Bubble Tea
+// state directly; the UI receives this through a bounded channel.
+type UIAction struct {
+	PluginID  string
+	ArticleID int64
+}
+
 type supervised struct {
 	state         RunningState
 	process       *Process
@@ -52,6 +59,7 @@ type Supervisor struct {
 	cancel         context.CancelFunc
 	startupTimeout time.Duration
 	eventSeq       atomic.Uint64
+	actions        chan UIAction
 }
 
 func NewSupervisor(store InstallationStore, startupTimeout time.Duration) *Supervisor {
@@ -59,8 +67,10 @@ func NewSupervisor(store InstallationStore, startupTimeout time.Duration) *Super
 		startupTimeout = 5 * time.Second
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Supervisor{store: store, plugins: map[string]*supervised{}, ctx: ctx, cancel: cancel, startupTimeout: startupTimeout}
+	return &Supervisor{store: store, plugins: map[string]*supervised{}, ctx: ctx, cancel: cancel, startupTimeout: startupTimeout, actions: make(chan UIAction, 32)}
 }
+
+func (s *Supervisor) Actions() <-chan UIAction { return s.actions }
 
 // StartEnabled returns promptly. A safe-mode caller simply omits this call.
 func (s *Supervisor) StartEnabled() error {
@@ -107,7 +117,17 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 		if err == nil {
 			var handler HostHandler
 			if database, ok := s.store.(*db.DB); ok {
-				handler = (Host{DB: database, PluginID: item.ID}).Handler
+				host := Host{DB: database, PluginID: item.ID, OpenArticle: func(callCtx context.Context, articleID int64) error {
+					select {
+					case s.actions <- UIAction{PluginID: item.ID, ArticleID: articleID}:
+						return nil
+					case <-callCtx.Done():
+						return callCtx.Err()
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}}
+				handler = host.Handler
 			}
 			p, err = StartWithHandler(ctx, item.Path, manifest, s.startupTimeout, handler)
 		}

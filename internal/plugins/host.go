@@ -17,8 +17,9 @@ import (
 // does not pass a database handle, secrets, or unrestricted filesystem APIs to
 // the plugin process.
 type Host struct {
-	DB       *db.DB
-	PluginID string
+	DB          *db.DB
+	PluginID    string
+	OpenArticle func(context.Context, int64) error
 }
 type HostArticle struct {
 	db.Article
@@ -51,7 +52,8 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 	permission := map[string]string{
 		"host/articles.get": "articles.metadata.read", "host/articles.search": "articles.metadata.read", "host/articles.list": "articles.metadata.read",
 		"host/articles.read": "articles.state.write", "host/articles.star": "articles.state.write",
-		"host/feeds.list": "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
+		"host/articles.open": "articles.open",
+		"host/feeds.list":    "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
 		"host/browser.open": "browser.open",
 		"host/export.roots": "export.write", "host/export.write": "export.write",
 	}[method]
@@ -113,6 +115,14 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		return nil, hostError(h.DB.MarkRead(p.ID, p.Read))
 	case "host/articles.star":
 		return nil, hostError(h.DB.SetStarred(p.ID, p.Starred))
+	case "host/articles.open":
+		if p.ID <= 0 || h.OpenArticle == nil {
+			return nil, &RPCError{Code: -32602, Message: "invalid article ID or UI unavailable"}
+		}
+		if _, err := h.DB.GetArticleByID(p.ID); err != nil {
+			return nil, hostError(err)
+		}
+		return nil, hostError(h.OpenArticle(ctx, p.ID))
 	case "host/feeds.list":
 		items, err := h.DB.ListFeeds()
 		return items, hostError(err)

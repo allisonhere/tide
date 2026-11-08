@@ -48,6 +48,7 @@ type Dependency struct {
 
 var knownPermissions = map[string]bool{
 	"articles.metadata.read": true, "articles.content.read": true, "articles.state.write": true,
+	"articles.open":           true,
 	"articles.selection.read": true, "articles.annotations.write": true, "feeds.read": true,
 	"feeds.write": true, "notifications.create": true, "browser.open": true,
 	"clipboard.write": true, "storage": true, "network": true, "export.write": true,

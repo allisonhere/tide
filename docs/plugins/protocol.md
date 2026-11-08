@@ -29,6 +29,7 @@ Plugins initiate JSON-RPC requests on their stdout. Tide currently implements:
 | `host/articles.get` | `articles.metadata.read` | `{"id":123}` |
 | `host/articles.search` | `articles.metadata.read` | `{"query":"term","limit":20}` |
 | `host/articles.list` | `articles.metadata.read` | `{"limit":500,"offset":0}` |
+| `host/articles.open` | `articles.open` | `{"id":123}` |
 | `host/articles.read` | `articles.state.write` | `{"id":123,"read":true}` |
 | `host/articles.star` | `articles.state.write` | `{"id":123,"starred":true}` |
 | `host/feeds.list` | `feeds.read` | `{}` |

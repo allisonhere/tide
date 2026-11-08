@@ -195,6 +195,34 @@ func TestPluginManagerUpdatesView(t *testing.T) {
 	}
 }
 
+func TestPluginArticleOpenActionSelectsReaderArticle(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	feedID, err := database.AddFeed("https://example.com/feed", "Example", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertArticle(db.Article{FeedID: feedID, GUID: "one", Title: "Article"}); err != nil {
+		t.Fatal(err)
+	}
+	articles, err := database.ListArticles(feedID)
+	if err != nil || len(articles) != 1 {
+		t.Fatalf("articles: %v %v", articles, err)
+	}
+	m := NewModel(database, config.DefaultConfig(), "v1.3.6", false)
+	m.sidebarRows = []sidebarRow{{kind: rowKindFeed, feedID: feedID}}
+	m.overlay = overlayPlugins
+	next, cmd := m.Update(plugins.UIAction{PluginID: "dev.example.story-threads", ArticleID: articles[0].ID})
+	m = next.(Model)
+	if cmd == nil || m.overlay != overlayNone || m.pendingArticleID != articles[0].ID || m.focused != paneContent {
+		t.Fatalf("article action did not navigate: %+v", m)
+	}
+}
+
 func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	database, err := db.Open()

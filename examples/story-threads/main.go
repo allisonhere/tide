@@ -158,9 +158,7 @@ func (p *threadsPlugin) event(key string) {
 	case "o":
 		if p.cursor < len(p.threads) && len(p.threads[p.cursor].Articles) > 0 {
 			a := p.threads[p.cursor].Articles[0]
-			if a.Link != "" {
-				go p.call("host/browser.open", map[string]string{"url": a.Link}, nil)
-			}
+			go p.call("host/articles.open", map[string]int64{"id": a.ID}, nil)
 		}
 	case "h":
 		if p.cursor < len(p.threads) {
@@ -204,7 +202,7 @@ func (p *threadsPlugin) render(width, height int) canvasFrame {
 		frame.Runs = append(frame.Runs, canvasRun{X: 0, Y: y, Text: runewidth.Truncate(text, width, ""), FG: color, Bold: bold})
 	}
 	add(0, "◈  STORY THREADS  /  evolving stories", "#bb9af7", true)
-	add(1, "j/k navigate · Enter expand · m merge next · s split · h hide · U restore · r rebuild · o open URL", "#9aa5ce", false)
+	add(1, "j/k navigate · Enter expand · m merge next · s split · h hide · U restore · r rebuild · o open article", "#9aa5ce", false)
 	if p.busy {
 		add(3, "Clustering articles…", "#e0af68", true)
 	} else {
