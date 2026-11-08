@@ -70,7 +70,7 @@ func (db *DB) init() error {
 
 // latestSchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. Bump it whenever a new migration block is added below.
-const latestSchemaVersion = 10
+const latestSchemaVersion = 11
 
 // migrateSchema applies incremental ALTER TABLE migrations tracked by
 // PRAGMA user_version so they are applied exactly once.
@@ -201,6 +201,26 @@ func (db *DB) migrateSchema() error {
 			}
 		}
 		if _, err := db.Exec(`PRAGMA user_version = 10`); err != nil {
+			return err
+		}
+	}
+	if version < 11 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS plugin_installations (id TEXT PRIMARY KEY, version TEXT NOT NULL, path TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, installed_at INTEGER NOT NULL, last_error TEXT NOT NULL DEFAULT '')`,
+			`CREATE TABLE IF NOT EXISTS plugin_grants (plugin_id TEXT NOT NULL REFERENCES plugin_installations(id) ON DELETE CASCADE, permission TEXT NOT NULL, PRIMARY KEY(plugin_id, permission))`,
+			`CREATE TABLE IF NOT EXISTS plugin_kv (plugin_id TEXT NOT NULL REFERENCES plugin_installations(id) ON DELETE CASCADE, key TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY(plugin_id, key))`,
+			`PRAGMA user_version = 11`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
 			return err
 		}
 	}

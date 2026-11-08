@@ -20,6 +20,7 @@ With no flag, tide opens the reader.
   --unread-count   print the number of unread articles
   --bar            print unread status as Waybar/Omarchy bar JSON
   --version, -v    print the version
+  --safe-mode      open Tide without starting installed plugins
   --help, -h       show this help
 
 --refresh, --unread-count and --bar cover local feeds only, not a Google

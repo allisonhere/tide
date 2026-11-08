@@ -36,15 +36,20 @@ type response struct {
 	data json.RawMessage
 	err  error
 }
+type outbound struct {
+	data   []byte
+	result chan error
+}
 
 type Process struct {
 	cmd     *exec.Cmd
 	input   io.WriteCloser
 	pending map[uint64]chan response
 	mu      sync.Mutex
-	sendMu  sync.Mutex
+	outbox  chan outbound
 	next    atomic.Uint64
 	done    chan struct{}
+	exited  chan struct{}
 	err     error
 }
 
@@ -92,7 +97,8 @@ func Start(ctx context.Context, dir string, m Manifest, timeout time.Duration) (
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &Process{cmd: cmd, input: stdin, pending: make(map[uint64]chan response), done: make(chan struct{})}
+	p := &Process{cmd: cmd, input: stdin, pending: make(map[uint64]chan response), outbox: make(chan outbound, 16), done: make(chan struct{}), exited: make(chan struct{})}
+	go p.writeLoop()
 	go p.readLoop(stdout)
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -118,12 +124,23 @@ func within(root, path string) bool {
 }
 
 func (p *Process) readLoop(out io.Reader) {
+	defer func() { _ = p.cmd.Wait(); close(p.exited) }()
 	reader := bufio.NewReader(out)
 	for {
-		line, err := reader.ReadBytes('\n')
-		if len(line) > MaxMessageBytes {
-			p.finish(errors.New("plugin sent oversized message"))
-			return
+		var line []byte
+		var err error
+		for {
+			var part []byte
+			part, err = reader.ReadSlice('\n')
+			if len(line)+len(part) > MaxMessageBytes {
+				p.finish(errors.New("plugin sent oversized message"))
+				_ = p.cmd.Process.Kill()
+				return
+			}
+			line = append(line, part...)
+			if err != bufio.ErrBufferFull {
+				break
+			}
 		}
 		if err != nil {
 			if err == io.EOF {
@@ -135,6 +152,7 @@ func (p *Process) readLoop(out io.Reader) {
 		var msg rpcMessage
 		if json.Unmarshal(line, &msg) != nil || msg.JSONRPC != "2.0" {
 			p.finish(errors.New("invalid JSON-RPC frame"))
+			_ = p.cmd.Process.Kill()
 			return
 		}
 		if msg.ID == 0 {
@@ -149,6 +167,23 @@ func (p *Process) readLoop(out io.Reader) {
 				ch <- response{err: fmt.Errorf("plugin RPC %d: %s", msg.Error.Code, msg.Error.Message)}
 			} else {
 				ch <- response{data: msg.Result}
+			}
+		}
+	}
+}
+func (p *Process) Done() <-chan struct{} { return p.done }
+func (p *Process) Error() error          { p.mu.Lock(); defer p.mu.Unlock(); return p.err }
+func (p *Process) writeLoop() {
+	for {
+		select {
+		case <-p.done:
+			return
+		case item := <-p.outbox:
+			_, err := p.input.Write(item.data)
+			item.result <- err
+			if err != nil {
+				p.finish(err)
+				return
 			}
 		}
 	}
@@ -168,7 +203,7 @@ func (p *Process) finish(err error) {
 		delete(p.pending, id)
 	}
 }
-func (p *Process) send(msg rpcMessage) error {
+func (p *Process) send(ctx context.Context, msg rpcMessage) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return err
@@ -176,10 +211,27 @@ func (p *Process) send(msg rpcMessage) error {
 	if len(data) > MaxMessageBytes-1 {
 		return errors.New("request exceeds 1 MiB")
 	}
-	p.sendMu.Lock()
-	defer p.sendMu.Unlock()
-	_, err = p.input.Write(append(data, '\n'))
-	return err
+	item := outbound{data: append(data, '\n'), result: make(chan error, 1)}
+	select {
+	case p.outbox <- item:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.done:
+		return ErrClosed
+	}
+	select {
+	case err = <-item.result:
+		return err
+	case <-ctx.Done():
+		// Closing the pipe unblocks a child that stopped reading. The process is
+		// no longer usable, so abort it rather than leaving a stuck writer.
+		_ = p.input.Close()
+		_ = p.cmd.Process.Kill()
+		p.finish(ctx.Err())
+		return ctx.Err()
+	case <-p.done:
+		return ErrClosed
+	}
 }
 func (p *Process) Call(ctx context.Context, method string, params any, out any) error {
 	data, err := json.Marshal(params)
@@ -198,7 +250,7 @@ func (p *Process) Call(ctx context.Context, method string, params any, out any) 
 	}
 	p.pending[id] = ch
 	p.mu.Unlock()
-	if err := p.send(rpcMessage{JSONRPC: "2.0", ID: id, Method: method, Params: data}); err != nil {
+	if err := p.send(ctx, rpcMessage{JSONRPC: "2.0", ID: id, Method: method, Params: data}); err != nil {
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
@@ -217,21 +269,38 @@ func (p *Process) Call(ctx context.Context, method string, params any, out any) 
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
-		_ = p.send(rpcMessage{JSONRPC: "2.0", Method: "$/cancelRequest", Params: json.RawMessage(fmt.Sprintf(`{"id":%d}`, id))})
+		cancelCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		_ = p.send(cancelCtx, rpcMessage{JSONRPC: "2.0", Method: "$/cancelRequest", Params: json.RawMessage(fmt.Sprintf(`{"id":%d}`, id))})
 		return ctx.Err()
 	case <-p.done:
+		// A plugin may exit immediately after sending its final response. Prefer
+		// that completed response over the simultaneously closed process signal.
+		select {
+		case r := <-ch:
+			if r.err != nil {
+				return r.err
+			}
+			if out != nil {
+				return json.Unmarshal(r.data, out)
+			}
+			return nil
+		default:
+		}
 		return p.err
 	}
 }
 func (p *Process) Close() error {
-	_ = p.send(rpcMessage{JSONRPC: "2.0", Method: "tide/shutdown"})
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_ = p.send(shutdownCtx, rpcMessage{JSONRPC: "2.0", Method: "tide/shutdown"})
 	_ = p.input.Close()
 	select {
-	case <-p.done:
+	case <-p.exited:
 	case <-time.After(500 * time.Millisecond):
 		_ = p.cmd.Process.Kill()
+		<-p.exited
 	}
-	err := p.cmd.Wait()
 	p.finish(ErrClosed)
-	return err
+	return nil
 }

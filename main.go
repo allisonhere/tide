@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/allisonhere/tide/internal/db"
 	"github.com/allisonhere/tide/internal/feed"
 	"github.com/allisonhere/tide/internal/image"
+	"github.com/allisonhere/tide/internal/plugins"
 	"github.com/allisonhere/tide/internal/ui"
 )
 
@@ -43,6 +45,7 @@ func main() {
 // the terminal and Tide has closed its database and reset terminal colors.
 func run() (code int, restartExec string) {
 	previewManualUpdate := false
+	safeMode := false
 	for _, a := range os.Args[1:] {
 		switch strings.TrimSpace(a) {
 		case "--version", "-version", "-v":
@@ -50,6 +53,8 @@ func run() (code int, restartExec string) {
 			return 0, ""
 		case "--preview-manual-update":
 			previewManualUpdate = true
+		case "--safe-mode":
+			safeMode = true
 		}
 	}
 	if code, handled := runCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
@@ -62,6 +67,13 @@ func run() (code int, restartExec string) {
 		return 1, ""
 	}
 	defer database.Close()
+	pluginSupervisor := plugins.NewSupervisor(database, 5*time.Second)
+	defer pluginSupervisor.Close()
+	if !safeMode {
+		if err := pluginSupervisor.StartEnabled(); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: could not start plugins:", err)
+		}
+	}
 
 	cfg, err := config.Load()
 	if err != nil {
