@@ -990,6 +990,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setStatus(fmt.Sprintf("summary not saved: %v", err), true)
 			}
 		}
+		if m.pluginSupervisor != nil {
+			m.pluginSupervisor.Publish("article.summary_created", map[string]any{"article_id": msg.ArticleID}, "host")
+		}
 		var markReadArticle *db.Article
 		for i := range m.articles {
 			if m.articles[i].ID == msg.ArticleID {
@@ -1636,6 +1639,9 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previewingTheme := m.settings.themeIdx != cfgThemeIdx
 	if tickChanged && !done {
 		m.styles = BuildStyles(MergedBuiltinThemeAtIndex(m.cfg, m.settings.themeIdx), m.cfg.Display.Density, m.cfg.Display.PaneCorners)
+		if m.pluginSupervisor != nil {
+			m.pluginSupervisor.Publish("theme.changed", map[string]any{"name": m.styles.Theme.Name}, "host")
+		}
 		if len(m.filteredArticles) > 0 {
 			m.setViewportArticle(m.filteredArticles[m.articleCursor])
 		}
@@ -1701,6 +1707,9 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			merged, _ := MergedThemeFromConfig(m.cfg)
 			m.styles = BuildStyles(merged, m.cfg.Display.Density, m.cfg.Display.PaneCorners)
+			if m.pluginSupervisor != nil {
+				m.pluginSupervisor.Publish("theme.changed", map[string]any{"name": m.styles.Theme.Name}, "host")
+			}
 			if ThemeUsesASCII(merged.Name) {
 				m.spinner.Spinner = spinner.Line
 			} else {
@@ -1738,6 +1747,9 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if previewingTheme {
 			merged, _ := MergedThemeFromConfig(m.cfg)
 			m.styles = BuildStyles(merged, m.cfg.Display.Density, m.cfg.Display.PaneCorners)
+			if m.pluginSupervisor != nil {
+				m.pluginSupervisor.Publish("theme.changed", map[string]any{"name": m.styles.Theme.Name}, "host")
+			}
 			if len(m.filteredArticles) > 0 {
 				m.setViewportArticle(m.filteredArticles[m.articleCursor])
 			}
@@ -2413,6 +2425,7 @@ func (m Model) actionableLinksEnabled() bool {
 }
 
 func (m *Model) setViewportArticle(a db.Article) {
+	previousID := m.contentArticleID
 	sameArticle := m.contentArticleID == a.ID && m.contentLineCount > 0
 	m.noteContentArticleForImage(a)
 	m.syncContentLinks(a)
@@ -2420,6 +2433,9 @@ func (m *Model) setViewportArticle(a db.Article) {
 	m.contentSearchMatches = collectSearchMatches(content, m.contentSearchQuery)
 	m.viewport.SetContent(content)
 	m.contentArticleID = a.ID
+	if previousID != a.ID && m.pluginSupervisor != nil {
+		m.pluginSupervisor.Publish("article.opened", map[string]any{"article_id": a.ID}, "host")
+	}
 	m.contentLines = strings.Split(ansi.Strip(content), "\n")
 	m.contentLineCount = len(m.contentLines)
 	m.contentFocusable = articleFocusableLines(content)

@@ -237,6 +237,26 @@ func (s *Supervisor) Stop(id string) {
 	}
 }
 func (s *Supervisor) Close() {
+	// Give subscribed processes a bounded closing notification before shutdown.
+	s.mu.RLock()
+	closing := make([]*Process, 0, len(s.plugins))
+	for _, slot := range s.plugins {
+		if slot.process != nil && slot.subscriptions["app.closing"] {
+			closing = append(closing, slot.process)
+		}
+	}
+	s.mu.RUnlock()
+	var closingWG sync.WaitGroup
+	for _, process := range closing {
+		closingWG.Add(1)
+		go func(p *Process) {
+			defer closingWG.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			_ = p.Call(ctx, "event/notify", eventEnvelope{Sequence: s.eventSeq.Add(1), Type: "app.closing", Origin: "host"}, nil)
+		}(process)
+	}
+	closingWG.Wait()
 	s.cancel()
 	s.mu.RLock()
 	ids := make([]string, 0, len(s.plugins))

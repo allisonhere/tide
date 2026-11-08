@@ -35,6 +35,7 @@ func (m *Model) startCharSelection() {
 		m.clearContentSelection()
 	case selectionLine:
 		m.contentSelectionMode = selectionChar
+		m.publishSelectionChanged()
 	default:
 		m.beginSelection(selectionChar)
 	}
@@ -47,6 +48,7 @@ func (m *Model) startLineSelection() {
 		m.clearContentSelection()
 	case selectionChar:
 		m.contentSelectionMode = selectionLine
+		m.publishSelectionChanged()
 	default:
 		m.beginSelection(selectionLine)
 	}
@@ -65,14 +67,26 @@ func (m *Model) beginSelection(mode selectionMode) {
 	m.contentDesiredCol = m.contentFocusCol
 	m.contentSelectionAnchorLine = m.contentFocusLine
 	m.contentSelectionAnchorCol = m.contentFocusCol
+	m.publishSelectionChanged()
 }
 
 func (m *Model) clearContentSelection() {
+	wasActive := m.selectionActive()
 	m.contentSelectionMode = selectionNone
 	m.contentSelectionAnchorLine = 0
 	m.contentSelectionAnchorCol = 0
 	m.contentFocusCol = 0
 	m.contentDesiredCol = 0
+	if wasActive {
+		m.publishSelectionChanged()
+	}
+}
+
+func (m *Model) publishSelectionChanged() {
+	if m.pluginSupervisor == nil {
+		return
+	}
+	m.pluginSupervisor.Publish("article.selection_changed", map[string]any{"article_id": m.contentArticleID, "active": m.selectionActive()}, "host")
 }
 
 // lineRunes is one content line with its trailing layout padding removed, so
@@ -116,6 +130,7 @@ func (m *Model) moveSelectionCursorCol(delta int) {
 	}
 	m.contentFocusCol = m.clampCol(m.contentFocusLine, m.contentFocusCol+delta)
 	m.contentDesiredCol = m.contentFocusCol
+	m.publishSelectionChanged()
 }
 
 // moveSelectionCursorLine moves the cursor a line at a time. Unlike reading
@@ -130,6 +145,7 @@ func (m *Model) moveSelectionCursorLine(delta int) {
 	m.contentFocusLine = clamp(m.contentFocusLine+delta, 0, m.contentLineCount-1)
 	m.contentFocusCol = m.clampCol(m.contentFocusLine, m.contentDesiredCol)
 	m.ensureContentFocusVisible()
+	m.publishSelectionChanged()
 }
 
 // selectionSpan is the selection in reading order: (startLine, startCol) to

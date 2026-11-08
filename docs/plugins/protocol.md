@@ -43,7 +43,7 @@ Article body and summary are omitted unless `articles.content.read` is also gran
 
 The protocol is evolving. Do not rely on unlisted methods. Export writes currently support `skip` and `unique` conflict modes under a directory explicitly approved in the Plugin Manager. Overwrite and append require a host-owned per-file confirmation flow and are rejected. Annotations, plugin-to-plugin calls, graphics, and general configuration are not yet available.
 
-Enabled plugins may subscribe to `app.started`, `feed.refreshed`, `article.read_changed`, `article.star_changed`, and `terminal.resized` in their manifest. Tide sends `event/notify` with a host sequence number, type, origin, and data. Queues are bounded and may drop events when a plugin is slow; plugins should resync from host queries. Event delivery is at most once within a process session. Other event names in the target design are not yet emitted.
+Enabled plugins may subscribe to `app.started`, `app.closing`, `feed.refreshed`, `article.opened`, `article.read_changed`, `article.star_changed`, `article.selection_changed`, `article.summary_created`, `theme.changed`, and `terminal.resized` in their manifest. Tide sends `event/notify` with a host sequence number, type, origin, and data. Selection notifications report whether a selection is active; they do not contain selected text. Queues are bounded and may drop events when a plugin is slow; plugins should resync from host queries. The closing event gets a 500 ms deadline before process shutdown. Event delivery is at most once within a process session. Other event names in the target design are not yet emitted.
 
 ## Manifest and local development
 
