@@ -29,8 +29,11 @@ type RunningState struct {
 // UIAction is a host-owned navigation request. Plugins never mutate Bubble Tea
 // state directly; the UI receives this through a bounded channel.
 type UIAction struct {
-	PluginID  string
-	ArticleID int64
+	PluginID      string
+	ArticleID     int64
+	Notification  string
+	Clipboard     string
+	CopyClipboard bool
 }
 
 type supervised struct {
@@ -117,15 +120,22 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 		if err == nil {
 			var handler HostHandler
 			if database, ok := s.store.(*db.DB); ok {
-				host := Host{DB: database, PluginID: item.ID, OpenArticle: func(callCtx context.Context, articleID int64) error {
+				queue := func(callCtx context.Context, action UIAction) error {
 					select {
-					case s.actions <- UIAction{PluginID: item.ID, ArticleID: articleID}:
+					case s.actions <- action:
 						return nil
 					case <-callCtx.Done():
 						return callCtx.Err()
 					case <-ctx.Done():
 						return ctx.Err()
 					}
+				}
+				host := Host{DB: database, PluginID: item.ID, OpenArticle: func(callCtx context.Context, articleID int64) error {
+					return queue(callCtx, UIAction{PluginID: item.ID, ArticleID: articleID})
+				}, Notify: func(callCtx context.Context, message string) error {
+					return queue(callCtx, UIAction{PluginID: item.ID, Notification: message})
+				}, CopyText: func(callCtx context.Context, content string) error {
+					return queue(callCtx, UIAction{PluginID: item.ID, Clipboard: content, CopyClipboard: true})
 				}}
 				handler = host.Handler
 			}

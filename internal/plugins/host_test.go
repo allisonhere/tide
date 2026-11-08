@@ -50,6 +50,30 @@ func TestHostPermissionBroker(t *testing.T) {
 	if _, rpcErr := h.Handler(t.Context(), "host/articles.open", params); rpcErr != nil || opened != articles[0].ID {
 		t.Fatalf("open action: %d %v", opened, rpcErr)
 	}
+	notified, copied := "", ""
+	h.Notify = func(_ context.Context, message string) error { notified = message; return nil }
+	h.CopyText = func(_ context.Context, content string) error { copied = content; return nil }
+	if _, rpcErr := h.Handler(t.Context(), "host/notifications.create", json.RawMessage(`{"content":"Hello"}`)); rpcErr == nil || rpcErr.Code != -32001 {
+		t.Fatalf("notification without grant: %v", rpcErr)
+	}
+	if err := database.GrantPluginPermission(id, "notifications.create"); err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := h.Handler(t.Context(), "host/notifications.create", json.RawMessage(`{"content":"Hello"}`)); rpcErr != nil || notified != "Hello" {
+		t.Fatalf("notification: %q %v", notified, rpcErr)
+	}
+	if _, rpcErr := h.Handler(t.Context(), "host/notifications.create", json.RawMessage(`{"content":"\u001b[31m"}`)); rpcErr == nil || rpcErr.Code != -32602 {
+		t.Fatalf("control notification accepted: %v", rpcErr)
+	}
+	if _, rpcErr := h.Handler(t.Context(), "host/clipboard.write", json.RawMessage(`{"content":"Copy me"}`)); rpcErr == nil || rpcErr.Code != -32001 {
+		t.Fatalf("clipboard without grant: %v", rpcErr)
+	}
+	if err := database.GrantPluginPermission(id, "clipboard.write"); err != nil {
+		t.Fatal(err)
+	}
+	if _, rpcErr := h.Handler(t.Context(), "host/clipboard.write", json.RawMessage(`{"content":"Copy me"}`)); rpcErr != nil || copied != "Copy me" {
+		t.Fatalf("clipboard: %q %v", copied, rpcErr)
+	}
 	got, rpcErr := h.Handler(t.Context(), "host/articles.get", params)
 	if rpcErr != nil {
 		t.Fatal(rpcErr)

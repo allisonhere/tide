@@ -222,6 +222,14 @@ func TestPluginArticleOpenActionSelectsReaderArticle(t *testing.T) {
 		t.Fatalf("article action did not navigate: %+v", m)
 	}
 }
+func TestPluginNotificationActionUsesTideStatus(t *testing.T) {
+	m := NewModel(nil, config.DefaultConfig(), "dev", false)
+	next, _ := m.Update(plugins.UIAction{PluginID: "dev.example.demo", Notification: "Export complete"})
+	m = next.(Model)
+	if m.statusMsg != "Export complete" {
+		t.Fatalf("notification: %q", m.statusMsg)
+	}
+}
 func TestPluginDeclarativeFocusNavigation(t *testing.T) {
 	m := NewModel(nil, config.DefaultConfig(), "dev", false)
 	m.pluginManager = pluginManagerState{mode: "view", items: []db.PluginInstallation{{ID: "dev.example.demo", Enabled: true}}, frame: plugins.ViewFrame{Mode: "declarative", Document: plugins.Document{Version: 1, Root: plugins.Component{Type: "column", Children: []plugins.Component{{Type: "button", ID: "one", Text: "One"}, {Type: "button", ID: "two", Text: "Two"}}}}}, focusID: "one"}

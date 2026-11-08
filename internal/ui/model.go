@@ -379,6 +379,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePluginManagerMsg(msg)
 	case plugins.UIAction:
 		next := m.nextPluginActionCmd()
+		if msg.Notification != "" {
+			m.setStatus(msg.Notification, false)
+			return m, tea.Batch(next, m.clearStatusCmd())
+		}
+		if msg.CopyClipboard {
+			return m, tea.Batch(next, copyToClipboardCmd(msg.Clipboard))
+		}
 		if msg.ArticleID <= 0 {
 			return m, next
 		}
