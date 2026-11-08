@@ -90,7 +90,7 @@ func TestProcessRejectsOversizedOutput(t *testing.T) {
 	}
 }
 func TestProcessServesPluginHostRequest(t *testing.T) {
-	dir, m := scriptPlugin(t, "printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"host/ping\",\"params\":{}}'\nwhile IFS= read -r answer; do case \"$answer\" in *'\"id\":77'*) printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}'; exit 0;; esac; done\n")
+	dir, m := scriptPlugin(t, "printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"host/ping\",\"params\":{}}'\nseen_host=0; seen_request=0; while IFS= read -r answer; do case \"$answer\" in *'\"id\":77'*) seen_host=1;; *'demo/request'*) seen_request=1;; esac; if [ \"$seen_host\" = 1 ] && [ \"$seen_request\" = 1 ]; then printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}'; exit 0; fi; done\n")
 	handler := func(_ context.Context, method string, _ json.RawMessage) (any, *RPCError) {
 		if method != "host/ping" {
 			return nil, &RPCError{Code: -32601, Message: "unknown"}
