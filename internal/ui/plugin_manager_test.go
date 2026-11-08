@@ -82,6 +82,51 @@ func TestPluginManagerLocalArchiveInstall(t *testing.T) {
 	}
 }
 
+func TestPluginRemoveClearsRetainedVersionsForReinstall(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	root := t.TempDir()
+	source := t.TempDir()
+	manifest := plugins.Manifest{ID: "dev.example.remove", Name: "Remove", Description: "test", Author: "Example", License: "MIT", Version: "1.0.0", APIRange: "1.x", TideRange: ">=0.1.0", Entrypoints: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: "run"}}
+	writeManifest := func() {
+		data, _ := json.Marshal(manifest)
+		if err := os.WriteFile(filepath.Join(source, plugins.ManifestName), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeManifest()
+	if err := os.WriteFile(filepath.Join(source, "run"), []byte("binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	installer := plugins.Installer{Root: root, Store: database}
+	first, err := installer.InstallDirectory(source, plugins.Approval{Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Version = "1.1.0"
+	writeManifest()
+	second, err := installer.InstallDirectory(source, plugins.Approval{Confirmed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewModel(database, config.DefaultConfig(), "v1.3.6", false)
+	m.SetPluginRuntime(nil, installer)
+	msg := m.removePluginCmd(second)().(pluginManagerMsg)
+	if msg.err != nil {
+		t.Fatal(msg.err)
+	}
+	if _, err := os.Stat(filepath.Dir(first.Path)); !os.IsNotExist(err) {
+		t.Fatalf("plugin directory survived removal: %v", err)
+	}
+	if _, err := installer.InstallDirectory(source, plugins.Approval{Confirmed: true}); err != nil {
+		t.Fatalf("reinstall failed: %v", err)
+	}
+}
+
 func TestPluginManagerCatalogKeys(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	database, err := db.Open()

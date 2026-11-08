@@ -278,16 +278,35 @@ func (m Model) removePluginCmd(p db.PluginInstallation) tea.Cmd {
 			return pluginManagerMsg{op: "remove", err: fmt.Errorf("plugin root unavailable")}
 		}
 		rel, err := filepath.Rel(root, p.Path)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+		if err != nil || len(parts) != 2 || parts[0] != p.ID || parts[1] != p.Version {
 			return pluginManagerMsg{op: "remove", err: fmt.Errorf("installed path outside plugin root")}
 		}
+		packageRoot := filepath.Join(root, p.ID)
+		stage, err := os.MkdirTemp(root, ".removing-")
+		if err != nil {
+			return pluginManagerMsg{op: "remove", err: err}
+		}
+		stagedPackage := filepath.Join(stage, "package")
 		if supervisor != nil {
 			supervisor.Stop(p.ID)
 		}
-		if err := database.RemovePlugin(p.ID); err != nil {
+		if err := os.Rename(packageRoot, stagedPackage); err != nil {
+			_ = os.RemoveAll(stage)
+			if supervisor != nil && p.Enabled {
+				supervisor.Start(p)
+			}
 			return pluginManagerMsg{op: "remove", err: err}
 		}
-		if err := os.RemoveAll(filepath.Join(root, rel)); err != nil {
+		if err := database.RemovePlugin(p.ID); err != nil {
+			_ = os.Rename(stagedPackage, packageRoot)
+			_ = os.RemoveAll(stage)
+			if supervisor != nil && p.Enabled {
+				supervisor.Start(p)
+			}
+			return pluginManagerMsg{op: "remove", err: err}
+		}
+		if err := os.RemoveAll(stage); err != nil {
 			return pluginManagerMsg{op: "remove", err: err}
 		}
 		return pluginManagerMsg{op: "remove"}

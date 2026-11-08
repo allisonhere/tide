@@ -68,13 +68,17 @@ func (p CatalogPlugin) CompatibleArtifact(tideVersion ...string) (CatalogRelease
 }
 func tideCompatible(current, constraint string) bool {
 	current = strings.TrimPrefix(current, "v")
+	if !validVersionConstraint(constraint) {
+		return false
+	}
 	if !semver.MatchString(current) {
 		return true
 	} // Development builds have no comparable version.
-	if constraint == "" {
+	clauses := strings.FieldsFunc(constraint, func(r rune) bool { return r == ' ' || r == ',' })
+	if len(clauses) == 0 {
 		return false
 	}
-	for _, clause := range strings.FieldsFunc(constraint, func(r rune) bool { return r == ' ' || r == ',' }) {
+	for _, clause := range clauses {
 		op, version := "=", clause
 		for _, candidate := range []string{">=", "<=", ">", "<", "="} {
 			if strings.HasPrefix(clause, candidate) {
@@ -107,6 +111,28 @@ func tideCompatible(current, constraint string) bool {
 			if cmp != 0 {
 				return false
 			}
+		}
+	}
+	return true
+}
+func validVersionConstraint(constraint string) bool {
+	if strings.TrimSpace(constraint) == "" {
+		return false
+	}
+	clauses := strings.FieldsFunc(constraint, func(r rune) bool { return r == ' ' || r == ',' })
+	if len(clauses) == 0 {
+		return false
+	}
+	for _, clause := range clauses {
+		version := clause
+		for _, candidate := range []string{">=", "<=", ">", "<", "="} {
+			if strings.HasPrefix(clause, candidate) {
+				version = strings.TrimPrefix(clause, candidate)
+				break
+			}
+		}
+		if !semver.MatchString(version) {
+			return false
 		}
 	}
 	return true
@@ -157,6 +183,9 @@ func (r Registry) Validate() error {
 		for _, release := range p.Releases {
 			if !semver.MatchString(release.Version) {
 				return fmt.Errorf("invalid release %q", release.Version)
+			}
+			if release.TideRange != "" && !validVersionConstraint(release.TideRange) {
+				return fmt.Errorf("invalid Tide range %q", release.TideRange)
 			}
 			for _, artifact := range release.Artifacts {
 				checksum, hexErr := hex.DecodeString(artifact.SHA256)

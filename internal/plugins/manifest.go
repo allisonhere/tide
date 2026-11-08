@@ -95,8 +95,8 @@ func (m Manifest) Validate() error {
 	if m.APIRange != "1" && m.APIRange != "1.x" {
 		return fmt.Errorf("unsupported API range %q", m.APIRange)
 	}
-	if m.TideRange == "" {
-		return errors.New("Tide version range required")
+	if !validVersionConstraint(m.TideRange) {
+		return errors.New("valid Tide version range required")
 	}
 	if len(m.Entrypoints) == 0 {
 		return errors.New("no entrypoints")
@@ -118,6 +118,9 @@ func (m Manifest) Validate() error {
 	for _, d := range m.Dependencies {
 		if !identifier.MatchString(d.ID) || d.ID == m.ID {
 			return fmt.Errorf("invalid dependency %q", d.ID)
+		}
+		if d.Version != "" && !validVersionConstraint(d.Version) {
+			return fmt.Errorf("invalid dependency version range %q", d.Version)
 		}
 	}
 	for _, u := range m.UI {

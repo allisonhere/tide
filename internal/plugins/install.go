@@ -51,6 +51,7 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 		return zero, errors.New("installer not configured")
 	}
 	enabled := true
+	var installedItems []db.PluginInstallation
 	if existingStore, ok := i.Store.(interface {
 		ListPlugins() ([]db.PluginInstallation, error)
 	}); ok {
@@ -58,12 +59,16 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 		if err != nil {
 			return zero, err
 		}
+		installedItems = items
 		for _, item := range items {
 			if item.ID == manifest.ID {
 				enabled = item.Enabled
 				break
 			}
 		}
+	}
+	if err := checkDependencies(manifest, installedItems); err != nil {
+		return zero, err
 	}
 	parent := filepath.Join(i.Root, manifest.ID)
 	if err := os.MkdirAll(parent, 0700); err != nil {
@@ -122,6 +127,26 @@ func samePermissions(want, got []string) bool {
 	return true
 }
 
+func checkDependencies(manifest Manifest, installed []db.PluginInstallation) error {
+	for _, dependency := range manifest.Dependencies {
+		found := false
+		for _, item := range installed {
+			if item.ID != dependency.ID {
+				continue
+			}
+			found = true
+			if !dependency.Optional && dependency.Version != "" && !tideCompatible(item.Version, dependency.Version) {
+				return fmt.Errorf("dependency %s requires version %s; installed %s", dependency.ID, dependency.Version, item.Version)
+			}
+			break
+		}
+		if !found && !dependency.Optional {
+			return fmt.Errorf("required plugin dependency %s is not installed", dependency.ID)
+		}
+	}
+	return nil
+}
+
 // Rollback activates an already installed, reviewed package version. Package
 // directories remain intact after updates so rollback needs no network access.
 func (i Installer) Rollback(current db.PluginInstallation, version string, approval Approval) (db.PluginInstallation, error) {
@@ -141,6 +166,17 @@ func (i Installer) Rollback(current db.PluginInstallation, version string, appro
 	}
 	if manifest.ID != current.ID || manifest.Version != version || !samePermissions(manifest.Permissions, approval.Permissions) {
 		return db.PluginInstallation{}, errors.New("rollback manifest or permissions differ from approval")
+	}
+	if existingStore, ok := i.Store.(interface {
+		ListPlugins() ([]db.PluginInstallation, error)
+	}); ok {
+		items, err := existingStore.ListPlugins()
+		if err != nil {
+			return db.PluginInstallation{}, err
+		}
+		if err := checkDependencies(manifest, items); err != nil {
+			return db.PluginInstallation{}, err
+		}
 	}
 	entry, ok := manifest.Entrypoints[runtime.GOOS+"/"+runtime.GOARCH]
 	if !ok {

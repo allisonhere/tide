@@ -139,3 +139,44 @@ func TestUpdatePreservesDisabledStateAndRollback(t *testing.T) {
 		t.Fatalf("rollback: %+v", restored)
 	}
 }
+
+func TestInstallDirectoryRequiredDependency(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	source := packageFixture(t)
+	manifestPath := filepath.Join(source, ManifestName)
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Dependencies = []Dependency{{ID: "dev.example.prerequisite", Version: ">=2.0.0"}}
+	data, _ = json.Marshal(manifest)
+	if err := os.WriteFile(manifestPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	installer := Installer{Root: t.TempDir(), Store: database}
+	approval := Approval{Confirmed: true, Permissions: []string{"storage"}}
+	if _, err := installer.InstallDirectory(source, approval); err == nil {
+		t.Fatal("installed without required dependency")
+	}
+	if err := database.SavePlugin(db.PluginInstallation{ID: "dev.example.prerequisite", Version: "1.0.0", Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.InstallDirectory(source, approval); err == nil {
+		t.Fatal("installed with incompatible dependency")
+	}
+	if err := database.SavePlugin(db.PluginInstallation{ID: "dev.example.prerequisite", Version: "2.1.0", Path: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.InstallDirectory(source, approval); err != nil {
+		t.Fatal(err)
+	}
+}
