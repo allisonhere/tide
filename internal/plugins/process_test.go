@@ -27,6 +27,37 @@ func scriptPlugin(t *testing.T, body string) (string, Manifest) {
 	return dir, m
 }
 
+func TestDiagnosticBuffer(t *testing.T) {
+	var b diagnosticBuffer
+	large := strings.Repeat("x", 32<<10)
+	if n, err := b.Write([]byte(large)); err != nil || n != len(large) {
+		t.Fatalf("write = %d, %v", n, err)
+	}
+	_, _ = b.Write([]byte("end\n\t\x1b\x00"))
+	if len(b.data) != 16<<10 || !strings.HasSuffix(b.String(), "end\n ��") {
+		t.Fatalf("unexpected diagnostic tail: length=%d suffix=%q", len(b.data), b.String()[len(b.String())-14:])
+	}
+	if got := (&Process{}).Diagnostics(); got != "" {
+		t.Fatalf("empty process diagnostics = %q", got)
+	}
+}
+
+func TestProcessCapturesStderr(t *testing.T) {
+	dir, m := scriptPlugin(t, "printf 'diagnostic\\n' >&2\nIFS= read -r request\n")
+	p, err := Start(context.Background(), dir, m, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	deadline := time.Now().Add(time.Second)
+	for !strings.Contains(p.Diagnostics(), "diagnostic\n") {
+		if time.Now().After(deadline) {
+			t.Fatal("stderr not captured")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestProcessCallAndCrash(t *testing.T) {
 	dir, m := scriptPlugin(t, "IFS= read -r request\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}'\nexit 0\n")
 	p, err := Start(context.Background(), dir, m, time.Second)

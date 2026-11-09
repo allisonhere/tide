@@ -114,3 +114,22 @@ func TestSupervisorDisablesRepeatedStartupFailure(t *testing.T) {
 		t.Fatalf("error history count %d", len(f.errors))
 	}
 }
+
+func TestSupervisorRetainsCrashDiagnostics(t *testing.T) {
+	b := &diagnosticBuffer{}
+	_, _ = b.Write([]byte("failure\x1b"))
+	slot := &supervised{process: &Process{diagnostics: b}}
+	s := &Supervisor{plugins: map[string]*supervised{"demo": slot}}
+	s.setState("demo", slot, "crashed", nil, 1, nil)
+	if got := s.Diagnostics("demo"); got != "failure�" {
+		t.Fatalf("diagnostics = %q", got)
+	}
+	if got := s.Diagnostics("missing"); got != "" {
+		t.Fatalf("missing diagnostics = %q", got)
+	}
+	next := &Process{diagnostics: &diagnosticBuffer{}}
+	s.setState("demo", slot, "running", next, 1, nil)
+	if got := s.Diagnostics("demo"); got != "" {
+		t.Fatalf("restart retained old logs: %q", got)
+	}
+}

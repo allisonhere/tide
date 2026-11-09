@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 const MaxMessageBytes = 1 << 20
@@ -43,18 +44,59 @@ type outbound struct {
 }
 
 type Process struct {
-	cmd       *exec.Cmd
-	input     io.WriteCloser
-	pending   map[uint64]chan response
-	mu        sync.Mutex
-	outbox    chan outbound
-	next      atomic.Uint64
-	done      chan struct{}
-	exited    chan struct{}
-	err       error
-	handler   HostHandler
-	hostCalls chan struct{}
+	cmd         *exec.Cmd
+	input       io.WriteCloser
+	pending     map[uint64]chan response
+	mu          sync.Mutex
+	outbox      chan outbound
+	next        atomic.Uint64
+	done        chan struct{}
+	exited      chan struct{}
+	err         error
+	handler     HostHandler
+	hostCalls   chan struct{}
+	diagnostics *diagnosticBuffer
 }
+
+type diagnosticBuffer struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (b *diagnosticBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) > 16<<10 {
+		p = p[len(p)-(16<<10):]
+	}
+	b.data = append(b.data, p...)
+	if len(b.data) > 16<<10 {
+		b.data = append([]byte(nil), b.data[len(b.data)-(16<<10):]...)
+	}
+	return n, nil
+}
+func (b *diagnosticBuffer) String() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []rune
+	for _, r := range string(b.data) {
+		if r == '\n' {
+			out = append(out, r)
+		} else if r == '\t' {
+			out = append(out, ' ')
+		} else if unicode.IsControl(r) {
+			out = append(out, '�')
+		} else {
+			out = append(out, r)
+		}
+	}
+	return string(out)
+}
+func (p *Process) Diagnostics() string { return p.diagnostics.String() }
 
 // Start launches only a manifest-declared executable. It does not imply an OS sandbox.
 func Start(ctx context.Context, dir string, m Manifest, timeout time.Duration) (*Process, error) {
@@ -84,7 +126,7 @@ func StartWithHandler(ctx context.Context, dir string, m Manifest, timeout time.
 	if err != nil {
 		return nil, err
 	}
-	if stat.IsDir() || stat.Mode()&0111 == 0 {
+	if stat.IsDir() || (runtime.GOOS != "windows" && stat.Mode()&0111 == 0) {
 		return nil, fmt.Errorf("entrypoint is not executable")
 	}
 	cmd := exec.CommandContext(ctx, real)
@@ -98,12 +140,13 @@ func StartWithHandler(ctx context.Context, dir string, m Manifest, timeout time.
 	if err != nil {
 		return nil, err
 	}
-	// stderr never reaches the terminal. A bounded diagnostic ring can be added here.
-	cmd.Stderr = io.Discard
+	// stderr is captured in a bounded ring and never written to the terminal.
+	diagnostics := &diagnosticBuffer{}
+	cmd.Stderr = diagnostics
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &Process{cmd: cmd, input: stdin, pending: make(map[uint64]chan response), outbox: make(chan outbound, 16), done: make(chan struct{}), exited: make(chan struct{}), handler: handler, hostCalls: make(chan struct{}, 8)}
+	p := &Process{cmd: cmd, input: stdin, pending: make(map[uint64]chan response), outbox: make(chan outbound, 16), done: make(chan struct{}), exited: make(chan struct{}), handler: handler, hostCalls: make(chan struct{}, 8), diagnostics: diagnostics}
 	go p.writeLoop()
 	go p.readLoop(stdout)
 	if timeout <= 0 {

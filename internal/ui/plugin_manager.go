@@ -21,6 +21,9 @@ import (
 
 type pluginManagerState struct {
 	items            []db.PluginInstallation
+	grants           map[string][]string
+	diagnosticLines  []string
+	diagnosticOffset int
 	cursor           int
 	mode             string // list, path, review, remove
 	input            textinput.Model
@@ -46,6 +49,7 @@ type pluginManagerState struct {
 type pluginManagerMsg struct {
 	op       string
 	items    []db.PluginInstallation
+	grants   map[string][]string
 	manifest plugins.Manifest
 	path     string
 	checksum string
@@ -71,7 +75,17 @@ func (m Model) loadPluginsCmd() tea.Cmd {
 	database := m.db
 	return func() tea.Msg {
 		items, err := database.ListPlugins()
-		return pluginManagerMsg{op: "list", items: items, err: err}
+		if err != nil {
+			return pluginManagerMsg{op: "list", err: err}
+		}
+		grants := make(map[string][]string, len(items))
+		for _, item := range items {
+			grants[item.ID], err = database.ListPluginPermissions(item.ID)
+			if err != nil {
+				return pluginManagerMsg{op: "list", err: err}
+			}
+		}
+		return pluginManagerMsg{op: "list", items: items, grants: grants}
 	}
 }
 func (m Model) fetchPluginCatalogCmd(rawURL string) tea.Cmd {
@@ -425,6 +439,7 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		return m, nil
 	case "list":
 		m.pluginManager.items = msg.items
+		m.pluginManager.grants = msg.grants
 		if m.pluginManager.cursor >= len(msg.items) {
 			m.pluginManager.cursor = max(0, len(msg.items)-1)
 		}
@@ -509,6 +524,21 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		s.input, cmd = s.input.Update(msg)
 		return m, cmd
+	case "diagnostics":
+		switch msg.String() {
+		case "esc":
+			s.mode = "list"
+		case "j", "down":
+			s.diagnosticOffset = min(max(0, len(s.diagnosticLines)-1), s.diagnosticOffset+1)
+		case "k", "up":
+			s.diagnosticOffset = max(0, s.diagnosticOffset-1)
+		case "r":
+			if m.pluginSupervisor != nil && s.cursor < len(s.items) {
+				s.diagnosticLines = strings.Split(m.pluginSupervisor.Diagnostics(s.items[s.cursor].ID), "\n")
+				s.diagnosticOffset = 0
+			}
+		}
+		return m, nil
 	case "registry_url":
 		if msg.String() == "esc" {
 			s.mode = "list"
@@ -666,6 +696,16 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s.cursor > 0 {
 			s.cursor--
 		}
+	case "l":
+		if s.cursor < len(s.items) {
+			text := ""
+			if m.pluginSupervisor != nil {
+				text = m.pluginSupervisor.Diagnostics(s.items[s.cursor].ID)
+			}
+			s.diagnosticLines = strings.Split(text, "\n")
+			s.diagnosticOffset = 0
+			s.mode = "diagnostics"
+		}
 	case "i":
 		s.input = textinput.New()
 		s.input.Placeholder = "/path/to/plugin"
@@ -739,6 +779,16 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 func (m Model) renderPluginManager() string {
 	s := m.pluginManager
+	if s.mode == "diagnostics" {
+		lines := []string{"TIDE  /  PLUGIN DIAGNOSTICS", "j/k scroll  ·  r refresh  ·  Esc back", ""}
+		if len(s.diagnosticLines) == 0 || (len(s.diagnosticLines) == 1 && s.diagnosticLines[0] == "") {
+			lines = append(lines, "No diagnostics captured.")
+		} else {
+			offset := min(s.diagnosticOffset, len(s.diagnosticLines)-1)
+			lines = append(lines, s.diagnosticLines[offset:]...)
+		}
+		return clampView(strings.Join(lines, "\n"), max(1, m.width-4), max(1, m.height-2), m.styles.Theme.Bg)
+	}
 	if s.mode == "view" {
 		return m.renderPluginView()
 	}
@@ -774,6 +824,11 @@ func (m Model) renderPluginManager() string {
 	if len(s.items) > 0 && s.cursor < len(s.items) {
 		p := s.items[s.cursor]
 		lines = append(lines, "", heading.Render("DETAILS"), "Package  "+p.Path, "Installed  "+p.InstalledAt.Format("2006-01-02"))
+		permissions := strings.Join(s.grants[p.ID], ", ")
+		if permissions == "" {
+			permissions = "none"
+		}
+		lines = append(lines, "Permissions  "+permissions)
 		if m.pluginSupervisor != nil {
 			for _, state := range m.pluginSupervisor.States() {
 				if state.ID == p.ID {
@@ -811,7 +866,7 @@ func (m Model) renderPluginManager() string {
 	case "remove":
 		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
 	default:
-		lines = append(lines, dim.Render("c discover  ·  U updates  ·  h GitHub  ·  u registry  ·  i local  ·  b rollback  ·  g export path  ·  e enable/disable  ·  d remove  ·  r reload  ·  Esc close"))
+		lines = append(lines, dim.Render("c discover  ·  U updates  ·  h GitHub  ·  u registry  ·  i local  ·  b rollback  ·  g export path  ·  e enable/disable  ·  d remove  ·  l logs  ·  r reload  ·  Esc close"))
 	}
 	if s.status != "" {
 		lines = append(lines, "", s.status)

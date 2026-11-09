@@ -295,6 +295,9 @@ func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	if len(m.pluginManager.items) != 1 || !m.pluginManager.items[0].Enabled {
 		t.Fatalf("installed list: %+v", m.pluginManager.items)
 	}
+	if !strings.Contains(m.View(), "Permissions  storage") {
+		t.Fatal("installed permission list missing")
+	}
 	exportRoot := t.TempDir()
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("g")})
 	m = next.(Model)
@@ -352,5 +355,26 @@ func TestPluginViewEscapesWithoutChangingArticlePosition(t *testing.T) {
 	m = next.(Model)
 	if m.pluginManager.mode != "list" || m.articleCursor != 3 || m.listOffset != 2 || m.viewport.YOffset != 4 {
 		t.Fatal("return from plugin view changed article state")
+	}
+}
+
+func TestPluginDiagnosticsNavigation(t *testing.T) {
+	m := Model{width: 80, height: 24}
+	m.pluginManager.items = []db.PluginInstallation{{ID: "demo"}}
+	next, _ := m.handlePluginManagerKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	m = next.(Model)
+	if m.pluginManager.mode != "diagnostics" || !strings.Contains(m.renderPluginManager(), "No diagnostics captured") {
+		t.Fatal("logs did not open")
+	}
+	m.pluginManager.diagnosticLines = []string{"first", "second"}
+	next, _ = m.handlePluginManagerKey(tea.KeyMsg{Type: tea.KeyDown})
+	m = next.(Model)
+	if m.pluginManager.diagnosticOffset != 1 {
+		t.Fatal("logs did not scroll")
+	}
+	next, _ = m.handlePluginManagerKey(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	if m.pluginManager.mode != "list" {
+		t.Fatal("logs did not close")
 	}
 }

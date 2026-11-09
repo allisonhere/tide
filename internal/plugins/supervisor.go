@@ -38,6 +38,7 @@ type UIAction struct {
 
 type supervised struct {
 	state         RunningState
+	diagnostics   string
 	process       *Process
 	cancel        context.CancelFunc
 	done          chan struct{}
@@ -224,6 +225,9 @@ func (s *Supervisor) setState(id string, slot *supervised, status string, p *Pro
 	}
 	v.state.Status = status
 	v.state.Restarts = restarts
+	if v.process != nil && p == nil {
+		v.diagnostics = v.process.Diagnostics()
+	}
 	v.process = p
 	if p != nil {
 		v.state.LastStarted = time.Now()
@@ -240,6 +244,20 @@ func (s *Supervisor) States() []RunningState {
 		out = append(out, p.state)
 	}
 	return out
+}
+
+// Diagnostics returns sanitized stderr from the current or most recent process.
+func (s *Supervisor) Diagnostics(id string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	slot := s.plugins[id]
+	if slot == nil {
+		return ""
+	}
+	if slot.process != nil {
+		return slot.process.Diagnostics()
+	}
+	return slot.diagnostics
 }
 func (s *Supervisor) Call(ctx context.Context, id, method string, params any, out any) error {
 	s.mu.RLock()
