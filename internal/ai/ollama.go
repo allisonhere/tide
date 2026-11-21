@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -16,7 +17,10 @@ type ollama struct {
 func (o *ollama) ProviderName() string { return "Ollama (" + o.model + ")" }
 
 func (o *ollama) Summarize(ctx context.Context, title, content string) (string, error) {
-	prompt := fmt.Sprintf(summaryPrompt, title, truncateContent(content, 4000))
+	return o.Generate(ctx, fmt.Sprintf(summaryPrompt, title, truncateContent(content, 4000)))
+}
+
+func (o *ollama) Generate(ctx context.Context, prompt string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":   o.model,
 		"prompt":  prompt,
@@ -41,7 +45,7 @@ func (o *ollama) Summarize(ctx context.Context, title, content string) (string, 
 		Response string `json:"response"`
 		Error    string `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
 		return "", err
 	}
 	if result.Error != "" {

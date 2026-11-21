@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -13,7 +14,10 @@ type openAI struct{ key string }
 func (o *openAI) ProviderName() string { return "OpenAI" }
 
 func (o *openAI) Summarize(ctx context.Context, title, content string) (string, error) {
-	prompt := fmt.Sprintf(summaryPrompt, title, truncateContent(content, 4000))
+	return o.Generate(ctx, fmt.Sprintf(summaryPrompt, title, truncateContent(content, 4000)))
+}
+
+func (o *openAI) Generate(ctx context.Context, prompt string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model": "gpt-4o-mini",
 		"messages": []map[string]string{
@@ -46,7 +50,7 @@ func (o *openAI) Summarize(ctx context.Context, title, content string) (string, 
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
 		return "", err
 	}
 	if result.Error != nil {

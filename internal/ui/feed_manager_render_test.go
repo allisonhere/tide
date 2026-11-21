@@ -1137,3 +1137,73 @@ func TestFeedManagerMoveEscapeReturnsToList(t *testing.T) {
 		})
 	}
 }
+
+func TestFeedManagerFolderSummaryControls(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	id, err := database.AddFolder("Local", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	open := func(provider string) FeedManager {
+		t.Helper()
+		cfg.AI.Provider = provider
+		m := NewModel(database, cfg, "test", false)
+		m.folders, err = database.ListFolders()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fm := m.newFeedManager()
+		fm.selectFolder(id)
+		return fm
+	}
+	view := func(fm FeedManager) string {
+		return ansi.Strip(fm.View(100, 30, BuildStyles(CatppuccinMocha, "comfortable", "square"), true))
+	}
+	key := func(fm FeedManager, k rune) FeedManager {
+		next, _ := fm.updateList(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{k}}, DefaultKeys)
+		return next
+	}
+	off := open("")
+	if strings.Contains(view(off), "Group summary") {
+		t.Fatal("summary visible without AI")
+	}
+	off = key(off, 'S')
+	if !strings.Contains(off.statusMsg, "Configure AI") {
+		t.Fatal(off.statusMsg)
+	}
+	fm := open("ollama")
+	if !strings.Contains(strings.ToLower(view(fm)), "enable summary") {
+		t.Fatal(view(fm))
+	}
+	if !strings.Contains(view(fm), "Group summary: Off") {
+		t.Fatal(view(fm))
+	}
+	fm = key(fm, 'S')
+	if !strings.Contains(strings.ToLower(view(fm)), "disable summary") || !strings.Contains(strings.ToLower(view(fm)), "shift+c") {
+		t.Fatal(view(fm))
+	}
+	for _, label := range []string{"Entire folder", "Past seven days", "Unread only", "Entire folder"} {
+		if !strings.Contains(view(fm), label) {
+			t.Fatalf("missing %s in %s", label, view(fm))
+		}
+		fm = key(fm, 'C')
+	}
+	off = open("")
+	key(off, 'C')
+	key(off, 'S')
+	fm = open("ollama")
+	if !strings.Contains(view(fm), "Past seven days") {
+		t.Fatal("disabled AI changed saved settings")
+	}
+	fm = key(fm, 'S')
+	if !strings.Contains(view(fm), "Group summary: Off") {
+		t.Fatal(view(fm))
+	}
+}

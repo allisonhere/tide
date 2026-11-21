@@ -82,6 +82,8 @@ func renderHelp(width int, styles Styles, keys KeyMap) string {
 			entries: []entry{
 				{keys.Add.Help().Key, "add feed or GReader source"},
 				{keys.AddFolder.Help().Key, "add folder"},
+				{"Shift+S", "toggle group summary for the selected folder (AI configured)"},
+				{"Shift+C", "change coverage for an enabled group summary"},
 				{keys.Enter.Help().Key, "browse remote feed / edit local feed / enter form"},
 				{keys.Left.Help().Key, "from field start, back to left list"},
 				{keys.Edit.Help().Key, "edit local feed or GReader settings"},

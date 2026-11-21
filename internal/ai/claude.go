@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 )
 
@@ -13,7 +14,10 @@ type claude struct{ key string }
 func (c *claude) ProviderName() string { return "Claude" }
 
 func (c *claude) Summarize(ctx context.Context, title, content string) (string, error) {
-	prompt := fmt.Sprintf(summaryPrompt, title, truncateContent(content, 4000))
+	return c.Generate(ctx, fmt.Sprintf(summaryPrompt, title, truncateContent(content, 4000)))
+}
+
+func (c *claude) Generate(ctx context.Context, prompt string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":      "claude-haiku-4-5-20251001",
 		"max_tokens": 300,
@@ -45,7 +49,7 @@ func (c *claude) Summarize(ctx context.Context, title, content string) (string, 
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
 		return "", err
 	}
 	if result.Error != nil {

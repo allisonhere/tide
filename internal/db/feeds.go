@@ -8,6 +8,10 @@ import (
 )
 
 type Feed struct {
+	Kind        string
+	PluginID    string
+	SourceKey   string
+	Active      bool
 	ID          int64
 	URL         string
 	Title       string
@@ -19,15 +23,18 @@ type Feed struct {
 }
 
 type Folder struct {
-	ID       int64
-	Name     string
-	Position int
-	Color    string
+	SummaryEnabled  bool
+	SummaryCoverage string
+	ID              int64
+	Name            string
+	Position        int
+	Color           string
 }
 
 func (db *DB) ListFeeds() ([]Feed, error) {
 	rows, err := db.Query(`
-		SELECT f.id, f.url, COALESCE(NULLIF(f.custom_title, ''), f.title), f.description, f.favicon_url, f.last_fetched, f.folder_id,
+		SELECT f.id, f.url, COALESCE(NULLIF(f.custom_title, ''), f.title), f.description, f.favicon_url, f.last_fetched, f.folder_id, f.kind,f.plugin_id,f.source_key,
+ CASE WHEN f.kind='rss' THEN 1 ELSE COALESCE((SELECT enabled FROM plugin_installations WHERE id=f.plugin_id),0) END,
 		       COUNT(CASE WHEN a.read = 0 THEN 1 END) AS unread_count
 		FROM feeds f
 		LEFT JOIN articles a ON a.feed_id = f.id
@@ -44,12 +51,15 @@ func (db *DB) ListFeeds() ([]Feed, error) {
 		var f Feed
 		var lastFetched int64
 		var folderID sql.NullInt64
-		if err := rows.Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.UnreadCount); err != nil {
+		if err := rows.Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.Kind, &f.PluginID, &f.SourceKey, &f.Active, &f.UnreadCount); err != nil {
 			return nil, err
 		}
 		f.LastFetched = time.Unix(lastFetched, 0)
 		if folderID.Valid {
 			f.FolderID = folderID.Int64
+		}
+		if f.Kind == "plugin" && !f.Active {
+			f.Title += " · inactive"
 		}
 		feeds = append(feeds, f)
 	}
@@ -61,14 +71,17 @@ func (db *DB) GetFeed(id int64) (Feed, error) {
 	var lastFetched int64
 	var folderID sql.NullInt64
 	err := db.QueryRow(
-		`SELECT id, url, COALESCE(NULLIF(custom_title, ''), title), description, favicon_url, last_fetched, folder_id FROM feeds WHERE id = ?`, id,
-	).Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID)
+		`SELECT id, url, COALESCE(NULLIF(custom_title, ''), title), description, favicon_url, last_fetched, folder_id,kind,plugin_id,source_key,CASE WHEN kind='rss' THEN 1 ELSE COALESCE((SELECT enabled FROM plugin_installations WHERE id=feeds.plugin_id),0) END FROM feeds WHERE id = ?`, id,
+	).Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.Kind, &f.PluginID, &f.SourceKey, &f.Active)
 	if err != nil {
 		return Feed{}, err
 	}
 	f.LastFetched = time.Unix(lastFetched, 0)
 	if folderID.Valid {
 		f.FolderID = folderID.Int64
+	}
+	if f.Kind == "plugin" && !f.Active {
+		f.Title += " · inactive"
 	}
 	return f, nil
 }
@@ -124,8 +137,8 @@ func (db *DB) DeleteFeed(id int64) error {
 
 func (db *DB) ListFolders() ([]Folder, error) {
 	rows, err := db.Query(`
-		SELECT id, name, position, color
-		FROM folders
+		SELECT id, name, position, color, COALESCE(enabled,0), COALESCE(coverage,'all')
+		FROM folders LEFT JOIN folder_summary_settings ON folder_id=id
 		ORDER BY position, name COLLATE NOCASE
 	`)
 	if err != nil {
@@ -136,7 +149,7 @@ func (db *DB) ListFolders() ([]Folder, error) {
 	var folders []Folder
 	for rows.Next() {
 		var f Folder
-		if err := rows.Scan(&f.ID, &f.Name, &f.Position, &f.Color); err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.Position, &f.Color, &f.SummaryEnabled, &f.SummaryCoverage); err != nil {
 			return nil, err
 		}
 		folders = append(folders, f)

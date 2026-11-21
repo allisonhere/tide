@@ -16,9 +16,9 @@ func (m Model) renderWrappedArticleRow(index int) string {
 	if !a.Read {
 		style = unread
 	}
-	style = applyArticleRowState(style, selected, a.Starred, index == m.articleCursor, m.styles.Theme)
+	style = applyArticleRowState(style, selected, a.Starred, index == m.articleCursor && !m.groupSelected(), m.styles.Theme)
 	prefix := m.articleRowPrefix(a.Read)
-	if index == m.articleCursor {
+	if index == m.articleCursor && !m.groupSelected() {
 		prefix = m.articleRowCursorPrefix()
 	}
 	star := m.articleRowStar(a.Starred)
@@ -31,7 +31,7 @@ func (m Model) renderWrappedArticleRow(index int) string {
 	titleWidth := max(1, width-lipgloss.Width(prefix+star)-lipgloss.Width(age)-2)
 	lines := strings.Split(ansi.Wrap(normalizeInlineSpacing(unescapeDisplayText(a.Title)), titleWidth, ""), "\n")
 	// An exceptionally long title must still fit within the pane.
-	limit := max(1, m.articlesPaneContentHeight()-m.paneHeaderHeight())
+	limit := max(1, m.articleBodyLines())
 	if len(lines) > limit {
 		lines = lines[:limit]
 		lines[limit-1] = truncate(lines[limit-1]+" …", titleWidth)

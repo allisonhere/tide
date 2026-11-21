@@ -124,6 +124,7 @@ type Model struct {
 	// Article pane
 	articles         []db.Article
 	filteredArticles []db.Article
+	group            groupReader
 	articleCursor    int
 	listOffset       int
 	searchQuery      string
@@ -368,6 +369,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return next, cmd
 	}
+	if mm.group.active && mm.group.key != mm.groupKey() {
+		key := mm.groupKey()
+		if key.id == mm.group.key.id {
+			mm.group.key = key
+			mm.group.cached = nil
+			mm.group.source, mm.group.offset = 0, 0
+			mm.group.err = ""
+			cmd = tea.Batch(cmd, mm.loadGroup())
+		} else {
+			mm.group.active = false
+			if id, ok := mm.selectedFolderID(); ok && id == mm.group.key.id && len(mm.filteredArticles) > 0 {
+				mm.setViewportArticle(mm.filteredArticles[mm.articleCursor])
+			}
+		}
+	}
 	mm.syncImageMetaLayout()
 	return mm.drainImageCmd(cmd)
 }
@@ -375,6 +391,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Update handles async results before key routing so completed commands cannot be swallowed by modal focus. -allie
 	switch msg := msg.(type) {
+	case groupLoadedMsg:
+		return m.finishGroupLoad(msg)
+	case groupGeneratedMsg:
+		return m.finishGroupGeneration(msg)
 	case pluginManagerMsg:
 		return m.handlePluginManagerMsg(msg)
 	case plugins.UIAction:
@@ -658,6 +678,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.restoreArticleCursor()
 			m.ensureArticleCursorVisible()
 			var cmd tea.Cmd
+			if m.groupSelected() {
+				cmd = m.loadGroup()
+				return m, cmd
+			}
 			if len(m.filteredArticles) > 0 {
 				m.setViewportArticle(m.filteredArticles[m.articleCursor])
 				cmd = m.maybeFetchArticleContentCmd(m.filteredArticles[m.articleCursor])
@@ -683,7 +707,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case autoRefreshTickMsg:
-		return m, m.handleAutoRefreshTick()
+		cmd := m.handleAutoRefreshTick()
+		if m.groupSelected() && m.group.key.coverage == db.CoverageWeek && !m.group.loading {
+			cmd = tea.Batch(cmd, m.loadGroup())
+		}
+		return m, cmd
 
 	case ArticlesPrunedMsg:
 		return m, m.handleArticlesPruned(msg)
@@ -886,6 +914,14 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.adjustFeedUnreadCount(msg.FeedID, delta)
 		}
 		m.applyFilter()
+		if m.groupSelected() {
+			m.articleCursor = 0
+			if m.group.key.coverage == db.CoverageUnread {
+				cmd := m.loadGroup()
+				return m, cmd
+			}
+			return m, nil
+		}
 
 		if len(m.filteredArticles) == 0 {
 			m.articleCursor = 0
@@ -990,6 +1026,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.applyFilter()
+		if m.groupSelected() {
+			cmd := m.loadGroup()
+			return m, cmd
+		}
 		for i := range m.filteredArticles {
 			if m.filteredArticles[i].ID == msg.ArticleID && i == m.articleCursor {
 				m.setViewportArticle(m.filteredArticles[i])
@@ -1077,6 +1117,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// Overlay / window takes priority
 	if m.overlay != overlayNone {
 		return m.handleOverlayKey(msg)
+	}
+	if m.groupSelected() && m.focused != paneFeeds {
+		return m.groupKeypress(msg)
 	}
 	return m.handleMainKey(msg)
 }
@@ -1416,8 +1459,21 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) focusPane(next pane) (tea.Model, tea.Cmd) {
+	fromFeeds := m.focused == paneFeeds
 	wasArticles := m.focused == paneArticles
 	m.focused = next
+	if next == paneFeeds && m.groupSelected() {
+		m.group.active = false
+		if len(m.filteredArticles) > 0 {
+			m.setViewportArticle(m.filteredArticles[m.articleCursor])
+		}
+	}
+	if next == paneArticles && fromFeeds && m.groupKey().id != 0 {
+		return m.selectGroup()
+	}
+	if m.groupSelected() {
+		return m, nil
+	}
 	if !wasArticles && next == paneArticles && len(m.filteredArticles) > 0 {
 		return m, m.focusedArticleChangedCmd(m.filteredArticles[m.articleCursor])
 	}
@@ -1463,6 +1519,9 @@ func (m Model) handleUp() (tea.Model, tea.Cmd) {
 			return m.loadSidebarSelection()
 		}
 	case paneArticles:
+		if m.articleCursor == 0 && m.groupKey().id != 0 {
+			return m.selectGroup()
+		}
 		if m.articleCursor > 0 {
 			m.articleCursor--
 			if m.articleCursor < m.listOffset {
@@ -1929,6 +1988,13 @@ func (m Model) renderArticlesPane() string {
 	articleUnread, articleRead, articleSelected, headerActive, borderColor, borderFocus := m.articleRowStyles()
 
 	rows := []string{}
+	if m.groupKey().id != 0 {
+		prefix, style := "  ", articleRead
+		if m.groupSelected() {
+			prefix, style = m.articleRowCursorPrefix(), articleSelected
+		}
+		rows = append(rows, style.UnsetPadding().Width(rowW).Render(truncate(prefix+"Group summary", rowW)))
+	}
 	visible := m.filteredArticles
 	end := min(m.listOffset+m.articleRowsVisible(), len(visible))
 	// Merged lists name each row's feed, capped so the title keeps most of the row.
@@ -1946,14 +2012,14 @@ func (m Model) renderArticlesPane() string {
 			continue
 		}
 		dot := m.articleRowPrefix(a.Read)
-		if i == m.articleCursor {
+		if i == m.articleCursor && !m.groupSelected() {
 			dot = m.articleRowCursorPrefix()
 		}
 		style := articleRead
 		if !a.Read {
 			style = articleUnread
 		}
-		style = applyArticleRowState(style, articleSelected, a.Starred, i == m.articleCursor, m.styles.Theme)
+		style = applyArticleRowState(style, articleSelected, a.Starred, i == m.articleCursor && !m.groupSelected(), m.styles.Theme)
 		left, star, right := articleRowSegments(dot, m.articleRowStar(a.Starred), unescapeDisplayText(a.Title), age, rowW)
 
 		// Style the star as its own segment so it can carry the accent without
@@ -1966,7 +2032,7 @@ func (m Model) renderArticlesPane() string {
 		rows = append(rows, style.Width(rowW).Render(left+star+right))
 	}
 
-	if len(m.filteredArticles) == 0 {
+	if len(m.filteredArticles) == 0 && m.articleBodyLines() > 0 {
 		rows = append(rows, articleRead.Render(m.emptyArticlesHint()))
 	}
 
@@ -2026,6 +2092,9 @@ func (m Model) renderContentPane() string {
 	vp.Height = vpH
 	vp.Style = lipgloss.NewStyle().Background(bg)
 	body := m.renderContentFocusLine(vp.View(), w, vpH, focused)
+	if m.groupSelected() {
+		body = m.groupViewport(w, vpH).View()
+	}
 	body = clampView(body, w, vpH, bg)
 
 	content := body
@@ -2447,6 +2516,9 @@ func (m Model) actionableLinksEnabled() bool {
 }
 
 func (m *Model) setViewportArticle(a db.Article) {
+	if m.groupSelected() {
+		return
+	}
 	previousID := m.contentArticleID
 	sameArticle := m.contentArticleID == a.ID && m.contentLineCount > 0
 	m.noteContentArticleForImage(a)
@@ -3447,7 +3519,7 @@ func (m *Model) ensureArticleCursorVisible() {
 		if m.articleCursor < m.listOffset {
 			m.listOffset = m.articleCursor
 		}
-		budget := max(1, m.articlesPaneContentHeight()-m.paneHeaderHeight())
+		budget := max(1, m.articleBodyLines())
 		used := 0
 		for i := m.articleCursor; i >= m.listOffset && i >= 0 && i < len(m.filteredArticles); i-- {
 			used += lipgloss.Height(m.renderWrappedArticleRow(i))
@@ -4155,6 +4227,7 @@ func buildSidebarRows(feeds []db.Feed, folders []db.Folder, collapsedFolders map
 
 func (m Model) newFeedManager() FeedManager {
 	fm := NewFeedManagerWithSource(m.db, m.cfg.Source)
+	fm.summaryAvailable = m.summarizer != nil
 	fm.muteKeywords = m.cfg.Feed.MuteKeywords
 	fm.setData(m.feeds, m.folders)
 	if feed := m.selectedFeed(); feed != nil {
@@ -5351,8 +5424,11 @@ func (m Model) articlesPaneContentHeight() int {
 	return max(2, m.articlesPaneOuterHeight()-1)
 }
 func (m Model) articleRowsVisible() int {
+	if m.articleBodyLines() <= 0 {
+		return 0
+	}
 	if m.cfg.Display.WrapListTitles {
-		budget := max(1, m.articlesPaneContentHeight()-m.paneHeaderHeight())
+		budget := max(1, m.articleBodyLines())
 		used, count := 0, 0
 		for i := m.listOffset; i < len(m.filteredArticles); i++ {
 			height := lipgloss.Height(m.renderWrappedArticleRow(i))
@@ -5369,7 +5445,7 @@ func (m Model) articleRowsVisible() int {
 	}
 
 	stride := m.styles.ListItemLineStride()
-	bodyLines := max(0, m.articlesPaneContentHeight()-m.paneHeaderHeight())
+	bodyLines := max(0, m.articleBodyLines())
 	return bodyLines / stride
 }
 func (m Model) paneHeaderHeight() int {

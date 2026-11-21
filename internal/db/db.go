@@ -70,7 +70,7 @@ func (db *DB) init() error {
 
 // latestSchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. Bump it whenever a new migration block is added below.
-const latestSchemaVersion = 12
+const latestSchemaVersion = 15
 
 // migrateSchema applies incremental ALTER TABLE migrations tracked by
 // PRAGMA user_version so they are applied exactly once.
@@ -235,6 +235,51 @@ func (db *DB) migrateSchema() error {
 		} {
 			if _, err := tx.Exec(stmt); err != nil {
 				_ = tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 13 {
+		if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS plugin_settings (plugin_id TEXT NOT NULL REFERENCES plugin_installations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, secret INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(plugin_id,key,secret))`); err != nil {
+			return err
+		}
+		if _, err := db.Exec(`PRAGMA user_version = 13`); err != nil {
+			return err
+		}
+	}
+	if version < 14 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, statement := range []string{`ALTER TABLE feeds ADD COLUMN kind TEXT NOT NULL DEFAULT 'rss'`, `ALTER TABLE feeds ADD COLUMN plugin_id TEXT NOT NULL DEFAULT ''`, `ALTER TABLE feeds ADD COLUMN source_key TEXT NOT NULL DEFAULT ''`, `CREATE UNIQUE INDEX IF NOT EXISTS plugin_source_identity ON feeds(plugin_id,source_key) WHERE kind='plugin'`, `PRAGMA user_version=14`} {
+			if _, err := tx.Exec(statement); err != nil {
+				if strings.HasPrefix(statement, "ALTER TABLE") && strings.Contains(err.Error(), "duplicate column") {
+					continue
+				}
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 15 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS folder_summary_settings (folder_id INTEGER PRIMARY KEY REFERENCES folders(id) ON DELETE CASCADE, enabled INTEGER NOT NULL, coverage TEXT NOT NULL)`,
+			`CREATE TABLE IF NOT EXISTS folder_summaries (folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE, coverage TEXT NOT NULL, body TEXT NOT NULL, source_ids TEXT NOT NULL, fingerprint TEXT NOT NULL, article_count INTEGER NOT NULL, generated_at INTEGER NOT NULL, PRIMARY KEY(folder_id,coverage))`,
+			`PRAGMA user_version=15`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
 				return err
 			}
 		}

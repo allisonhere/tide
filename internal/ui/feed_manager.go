@@ -151,12 +151,13 @@ type FeedManager struct {
 	colorCursor        int
 	remoteSettingsEdit bool
 
-	shouldExit   bool
-	browseFeedID int64
-	statusMsg    string
-	busy         bool
-	busyMsg      string
-	paneFocus    fmPaneFocus
+	summaryAvailable bool
+	shouldExit       bool
+	browseFeedID     int64
+	statusMsg        string
+	busy             bool
+	busyMsg          string
+	paneFocus        fmPaneFocus
 }
 
 func (fm *FeedManager) setData(feeds []db.Feed, folders []db.Folder) {
@@ -1011,6 +1012,46 @@ func (fm FeedManager) update(msg tea.Msg, keys KeyMap) (FeedManager, tea.Cmd) {
 
 func (fm FeedManager) updateList(msg tea.KeyMsg, keys KeyMap) (FeedManager, tea.Cmd) {
 	if fm.busy {
+		return fm, nil
+	}
+	if msg.String() == "S" && fm.editable() {
+		if !fm.summaryAvailable {
+			fm.statusMsg = "Configure AI in Settings to enable group summaries"
+			return fm, nil
+		}
+		if row := fm.selectedRow(); row == nil || row.kind != fmRowFolder {
+			fm.statusMsg = "Select a folder to change its group summary"
+			return fm, nil
+		}
+	}
+	if folder := fm.summaryFolder(); folder != nil && (msg.String() == "S" || msg.String() == "C") {
+		enabled, coverage := folder.SummaryEnabled, folder.SummaryCoverage
+		if coverage == "" {
+			coverage = db.CoverageAll
+		}
+		if msg.String() == "S" {
+			enabled = !enabled
+		} else if enabled {
+			switch coverage {
+			case db.CoverageAll:
+				coverage = db.CoverageWeek
+			case db.CoverageWeek:
+				coverage = db.CoverageUnread
+			default:
+				coverage = db.CoverageAll
+			}
+		} else {
+			return fm, nil
+		}
+		if err := fm.db.SetFolderSummarySettings(folder.ID, enabled, coverage); err != nil {
+			fm.statusMsg = err.Error()
+		} else {
+			folder.SummaryEnabled, folder.SummaryCoverage = enabled, coverage
+			fm.statusMsg = "Group summary off"
+			if enabled {
+				fm.statusMsg = "Group summary on: " + groupCoverageLabels[coverage]
+			}
+		}
 		return fm, nil
 	}
 	switch {
@@ -1911,6 +1952,14 @@ func (fm FeedManager) viewListDetails(width int, chrome managerChrome) string {
 				}
 				body := strings.ToUpper(truncate(unescapeDisplayText(folder.Name), max(8, width-4))) + "\n" +
 					fmt.Sprintf("FEEDS: %d\nUNREAD: %d\nCOLOR: %s", fm.folderFeedCount(folder.ID), fm.folderUnreadCount(folder.ID), colorName)
+				if fm.summaryAvailable && fm.editable() {
+					state := "Off"
+					if folder.SummaryEnabled {
+						state = "On"
+						state += "\n[C] Coverage: " + groupCoverageLabels[folder.SummaryCoverage]
+					}
+					body += "\n[S] Group summary: " + state
+				}
 				return renderManagerPanel(width, body, chrome)
 			}
 		case fmRowFeed:
@@ -2000,6 +2049,14 @@ func (fm FeedManager) viewWorkspacePane(width, height int, chrome managerChrome,
 	return lipgloss.NewStyle().Width(width).Height(height).Background(chrome.baseBg).Render(section)
 }
 
+func (fm FeedManager) summaryFolder() *db.Folder {
+	row := fm.selectedRow()
+	if !fm.summaryAvailable || !fm.editable() || row == nil || row.kind != fmRowFolder {
+		return nil
+	}
+	return fm.folderByID(row.folderID)
+}
+
 func (fm FeedManager) viewListActions(width int, chrome managerChrome) string {
 	if !fm.editable() {
 		sourceName := fm.sourceName()
@@ -2011,10 +2068,22 @@ func (fm FeedManager) viewListActions(width int, chrome managerChrome) string {
 			[]string{"mode", "browse-only", "source", sourceName},
 		)
 	}
-	return renderManagerActionGroups(width, chrome,
+	actions := renderManagerActionGroups(width, chrome,
 		[]string{"a", "add feed", "n", "add folder", "e", "edit", "v", "move", "d", "delete"},
 		[]string{"i", "import", "x", "export", "esc", "back"},
 	)
+	if f := fm.summaryFolder(); f != nil {
+		label := "enable summary"
+		if f.SummaryEnabled {
+			label = "disable summary"
+		}
+		hints := []string{"shift+s", label}
+		if f.SummaryEnabled {
+			hints = append(hints, "shift+c", "coverage")
+		}
+		return lipgloss.JoinVertical(lipgloss.Left, renderSoftHints(width, chrome, hints...), actions)
+	}
+	return actions
 }
 
 func (fm FeedManager) feedByID(id int64) *db.Feed {

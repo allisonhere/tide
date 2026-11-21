@@ -54,3 +54,21 @@ func truncateContent(s string, n int) string {
 	}
 	return s[:n]
 }
+
+// Generator is the generic text capability exposed through permission-checked
+// asynchronous plugin jobs. Provider credentials stay in the Tide process.
+type Generator interface {
+	Generate(context.Context, string) (string, error)
+}
+
+func Generate(ctx context.Context, cfg config.AIConfig, prompt string) (string, error) {
+	provider, err := New(cfg)
+	if err != nil {
+		return "", err
+	}
+	generator, ok := provider.(Generator)
+	if !ok {
+		return "", fmt.Errorf("provider does not support text generation")
+	}
+	return generator.Generate(ctx, prompt)
+}
