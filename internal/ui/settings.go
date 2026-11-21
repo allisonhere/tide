@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/allisonhere/tide/internal/config"
+	"github.com/allisonhere/tide/internal/db"
 	"github.com/allisonhere/tide/internal/omarchy"
 	"github.com/allisonhere/tide/internal/update"
 )
@@ -73,6 +74,16 @@ const (
 	sfTestAIConnection
 	sfSavePath
 	sfMarkReadOnSummarize
+	sfLearningEnabled
+	sfInterest1
+	sfInterest2
+	sfInterest3
+	sfInterest4
+	sfInterest5
+	sfInterest6
+	sfInterest7
+	sfInterest8
+	sfResetLearning
 	sfUpdateManualCommand
 	sfRetroBg
 	sfRetroFg
@@ -229,6 +240,10 @@ type Settings struct {
 	action               settingsAction
 
 	// AI
+	learningDB          *db.DB
+	learningEnabled     bool
+	interestInputs      []textinput.Model
+	interestStatus      string
 	providerIdx         int
 	openaiInput         textinput.Model
 	claudeInput         textinput.Model
@@ -325,6 +340,8 @@ func newSettings(cfg config.Config, updateState settingsUpdateState) Settings {
 		updateCheckOnStartup: cfg.Updates.CheckOnStartup,
 		update:               updateState,
 		providerIdx:          providerIndex(cfg.AI.Provider),
+		learningEnabled:      cfg.AI.LearningEnabled,
+		interestInputs:       mkInterestInputs(cfg.AI.FocusTopics),
 		openaiInput:          mkInput(cfg.AI.OpenAIKey, "sk-...", true),
 		claudeInput:          mkInput(cfg.AI.ClaudeKey, "sk-ant-...", true),
 		geminiInput:          mkInput(cfg.AI.GeminiKey, "AIza...", true),
@@ -435,6 +452,8 @@ func (s Settings) ApplyTo(cfg config.Config) config.Config {
 	cfg.AI.OllamaModel = strings.TrimSpace(s.ollamaModelInput.Value())
 	cfg.AI.SavePath = strings.TrimSpace(s.savePathInput.Value())
 	cfg.AI.MarkReadOnSummarize = s.markReadOnSummarize
+	cfg.AI.LearningEnabled = s.learningEnabled
+	cfg.AI.FocusTopics = s.interestTopics()
 	return cfg
 }
 
@@ -570,6 +589,9 @@ func (s *Settings) applyFocus() {
 	s.ollamaURLInput.Blur()
 	s.ollamaModelInput.Blur()
 	s.savePathInput.Blur()
+	for i := range s.interestInputs {
+		s.interestInputs[i].Blur()
+	}
 
 	if s.focusedPane != settingsPaneDetail {
 		return
@@ -603,6 +625,8 @@ func (s *Settings) applyFocus() {
 		s.ollamaModelInput.Focus()
 	case sfSavePath:
 		s.savePathInput.Focus()
+	case sfInterest1, sfInterest2, sfInterest3, sfInterest4, sfInterest5, sfInterest6, sfInterest7, sfInterest8:
+		s.interestInputs[s.focusedField-sfInterest1].Focus()
 	case sfRetroBg:
 		s.retroBgInput.Focus()
 	case sfRetroFg:
@@ -675,6 +699,10 @@ func (s Settings) sectionFields(section settingsSection) []settingsField {
 			fields = append(fields, sfAPIKey)
 		}
 		fields = append(fields, sfTestAIConnection, sfSavePath, sfMarkReadOnSummarize)
+		for i := 0; i < s.visibleInterestSlots(); i++ {
+			fields = append(fields, sfInterest1+settingsField(i))
+		}
+		fields = append(fields, sfLearningEnabled, sfResetLearning)
 		return fields
 	case ssChangelog:
 		return []settingsField{sfBackToSections}
@@ -746,7 +774,7 @@ func (s Settings) isTextInput() bool {
 		return false
 	}
 	switch s.focusedField {
-	case sfBrowser, sfFeedMaxBody, sfFeedRefreshInterval, sfFeedRetentionDays, sfFeedMuteKeywords, sfReadingWidth, sfAPIKey, sfOllamaURL, sfOllamaModel, sfSavePath,
+	case sfBrowser, sfFeedMaxBody, sfFeedRefreshInterval, sfFeedRetentionDays, sfFeedMuteKeywords, sfReadingWidth, sfAPIKey, sfOllamaURL, sfOllamaModel, sfSavePath, sfInterest1, sfInterest2, sfInterest3, sfInterest4, sfInterest5, sfInterest6, sfInterest7, sfInterest8,
 		sfRetroBg, sfRetroFg, sfRetroAccent:
 		return true
 	}
@@ -784,6 +812,9 @@ func (s Settings) updateFocusedTextInput(msg tea.Msg) (Settings, tea.Cmd, bool) 
 		s.ollamaModelInput, cmd = s.ollamaModelInput.Update(msg)
 	case sfSavePath:
 		s.savePathInput, cmd = s.savePathInput.Update(msg)
+	case sfInterest1, sfInterest2, sfInterest3, sfInterest4, sfInterest5, sfInterest6, sfInterest7, sfInterest8:
+		i := s.focusedField - sfInterest1
+		s.interestInputs[i], cmd = s.interestInputs[i].Update(msg)
 	case sfRetroBg:
 		s.retroBgInput, cmd = s.retroBgInput.Update(msg)
 	case sfRetroFg:
@@ -884,6 +915,8 @@ func (s Settings) focusedTextInputCursorPosition() int {
 		return s.ollamaModelInput.Position()
 	case sfSavePath:
 		return s.savePathInput.Position()
+	case sfInterest1, sfInterest2, sfInterest3, sfInterest4, sfInterest5, sfInterest6, sfInterest7, sfInterest8:
+		return s.interestInputs[s.focusedField-sfInterest1].Position()
 	case sfRetroBg:
 		return s.retroBgInput.Position()
 	case sfRetroFg:
@@ -1239,6 +1272,8 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 			s.setFocusedField(s.prevField())
 		}
 
+	case sfLearningEnabled, sfResetLearning:
+		return s.updateInterestField(key, keys)
 	case sfMarkReadOnSummarize:
 		if keyMatches(key, keys.Space) || keyMatches(key, keys.Enter) {
 			s.markReadOnSummarize = !s.markReadOnSummarize
@@ -1374,6 +1409,7 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 		}
 
 	case sfBrowser, sfFeedMaxBody, sfFeedRefreshInterval, sfFeedRetentionDays, sfFeedMuteKeywords, sfReadingWidth, sfAPIKey, sfOllamaURL, sfOllamaModel, sfSavePath,
+		sfInterest1, sfInterest2, sfInterest3, sfInterest4, sfInterest5, sfInterest6, sfInterest7, sfInterest8,
 		sfRetroBg, sfRetroFg, sfRetroAccent:
 		// Enter advances to next field; everything else goes to the text input.
 		if keyMatches(key, keys.Enter) {
@@ -1551,7 +1587,7 @@ func (s Settings) viewSectionBody(width int, chrome managerChrome) settingsSecti
 		b.addInput("Mute titles containing", s.muteKeywordsInput, sfFeedMuteKeywords)
 	case ssPlugins:
 		b.addGroup("Extensions")
-		b.addAction("Open Plugin Manager", "Browse installed plugins and install local packages", sfOpenPlugins)
+		b.addAction("Manage plugins", "Open plugins, add new ones, or change their settings", sfOpenPlugins)
 
 	case ssUpdates:
 		b.addGroup("Updates")
@@ -1775,6 +1811,7 @@ func (b *settingsFormBuilder) addAISection() {
 
 	b.addControl("Mark read on summarize", sfMarkReadOnSummarize,
 		renderSoftToggle(b.s.markReadOnSummarize, b.s.focusedField == sfMarkReadOnSummarize, b.chrome))
+	b.addInterestSettings()
 }
 
 func (b *settingsFormBuilder) addAITestConnection() {
@@ -2452,7 +2489,11 @@ func (s Settings) renderAboutLinks(width int, chrome managerChrome) string {
 	rightW := max(20, width-leftW-settingsAboutCardGap)
 	repoCard = s.renderAboutLinkCard(leftW, "REPOSITORY", "view source on GitHub", tideRepoURL, s.focusedField == sfAboutRepo, chrome)
 	issuesCard = s.renderAboutLinkCard(rightW, "ISSUES", "report bugs or track changes", tideIssuesURL, s.focusedField == sfAboutIssues, chrome)
-	gap := lipgloss.NewStyle().Background(chrome.baseBg).Render(strings.Repeat(" ", settingsAboutCardGap))
+	gap := lipgloss.NewStyle().
+		Width(settingsAboutCardGap).
+		Height(max(lipgloss.Height(repoCard), lipgloss.Height(issuesCard))).
+		Background(chrome.baseBg).
+		Render("")
 	return lipgloss.JoinHorizontal(lipgloss.Top, repoCard, gap, issuesCard)
 }
 

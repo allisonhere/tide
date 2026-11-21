@@ -399,6 +399,43 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePluginManagerMsg(msg)
 	case plugins.UIAction:
 		next := m.nextPluginActionCmd()
+		if msg.PublicationsChanged {
+			return m, tea.Batch(next, m.loadFeedsCmd())
+		}
+		if msg.Credential != nil {
+			if m.overlay != overlayPlugins || m.pluginManager.mode != "view" || m.pluginManager.credential != nil || m.pluginManager.cursor >= len(m.pluginManager.items) || m.pluginManager.items[m.pluginManager.cursor].ID != msg.PluginID {
+				if m.pluginSupervisor != nil {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					_ = m.pluginSupervisor.CompleteCredential(ctx, msg.PluginID, msg.Credential.RequestID, "", true)
+					cancel()
+				}
+				return m, next
+			}
+			m.pluginManager.credentialReturn = m.pluginManager.mode
+			m.pluginManager.mode = "credential"
+			m.pluginManager.credential = msg.Credential
+			m.pluginManager.credentialPlugin = msg.PluginID
+			m.pluginManager.busy = false
+			m.pluginManager.status = ""
+			m.pluginManager.input = textinput.New()
+			m.pluginManager.input.EchoMode = textinput.EchoPassword
+			m.pluginManager.input.EchoCharacter = '•'
+			m.pluginManager.input.CharLimit = 4096
+			m.pluginManager.input.Focus()
+			return m, tea.Batch(next, m.pluginVisibilityCmd(false))
+		}
+		if msg.Invalidate {
+			if m.overlay == overlayPlugins && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) && m.pluginManager.items[m.pluginManager.cursor].ID == msg.PluginID {
+				if m.pluginManager.busy {
+					m.pluginManager.invalidatePending = true
+					return m, next
+				}
+				m.pluginManager.seq++
+				m.pluginManager.busy = true
+				return m, tea.Batch(next, m.renderPluginViewCmd(msg.PluginID, m.pluginManager.seq, ""))
+			}
+			return m, next
+		}
 		if msg.Notification != "" {
 			m.setStatus(msg.Notification, false)
 			return m, tea.Batch(next, m.clearStatusCmd())
@@ -415,7 +452,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, next
 		}
 		m.focused = paneContent
-		return m, tea.Batch(next, m.openSearchResult(db.SearchResult{Article: article}))
+		visibility := m.pluginVisibilityCmd(false)
+		return m, tea.Batch(next, visibility, m.openSearchResult(db.SearchResult{Article: article}))
 
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
@@ -1420,6 +1458,7 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case keyMatches(msg, m.keys.Settings):
 		m.settings = newSettings(m.cfg, m.settingsUpdateState())
+		m.settings.learningDB = m.db
 		m.settings.setStorageState(m.settingsStorageState())
 		m.overlay = overlaySettings
 		return m, nil
@@ -1776,6 +1815,8 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if done {
 		if m.settings.shouldSave {
+			previousConfig := m.cfg
+			previousUnreadOnly := m.showUnreadOnly
 			prevUnreadOnlyDefault := m.cfg.Display.DefaultUnreadOnly
 			m.cfg = m.settings.ApplyTo(m.cfg)
 			if m.cfg.Display.DefaultUnreadOnly != prevUnreadOnlyDefault {
@@ -1798,7 +1839,12 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			feed.SetMaxFeedBodyBytes(m.cfg.Feed.MaxBodyMiB << 20)
 			m.reconcileImagesAfterSettings()
-			m.saveConfig()
+			if err := config.Save(m.cfg); err != nil {
+				m.cfg = previousConfig
+				m.showUnreadOnly = previousUnreadOnly
+				m.setStatus("could not save settings: "+err.Error(), true)
+				return m, m.clearStatusCmd()
+			}
 			summarizer, _ := ai.New(m.cfg.AI)
 			m.summarizer = summarizer
 			m.resetSourceClient()
@@ -1890,10 +1936,6 @@ func (m Model) View() string {
 	if m.width == 0 {
 		return ""
 	}
-	if m.overlay == overlayPlugins {
-		return m.renderPluginManager()
-	}
-
 	right := lipgloss.JoinVertical(lipgloss.Left,
 		m.renderArticlesPane(),
 		m.renderContentPane(),
@@ -1993,7 +2035,7 @@ func (m Model) renderArticlesPane() string {
 		if m.groupSelected() {
 			prefix, style = m.articleRowCursorPrefix(), articleSelected
 		}
-		rows = append(rows, style.UnsetPadding().Width(rowW).Render(truncate(prefix+"Group summary", rowW)))
+		rows = append(rows, style.UnsetPadding().Width(rowW).Render(truncate(prefix+m.styles.GroupSummaryGlyph()+" Group summary", rowW)))
 	}
 	visible := m.filteredArticles
 	end := min(m.listOffset+m.articleRowsVisible(), len(visible))
@@ -2915,6 +2957,8 @@ func (m Model) renderOverlay(base string) string {
 	var box string
 
 	switch m.overlay {
+	case overlayPlugins:
+		box = m.renderPluginManagementModal()
 	case overlayQuitConfirm:
 		quitW := 40
 		qt := m.styles.Theme
@@ -3859,6 +3903,9 @@ func updateProgressBar(pct, width int, chrome managerChrome) string {
 }
 
 func (m *Model) refreshFeedCmd(feedID int64, feedURL string, manual bool) tea.Cmd {
+	if strings.HasPrefix(feedURL, "tide-plugin://") {
+		return nil
+	}
 	m.refreshing[feedID] = true
 	fetch := func() tea.Msg {
 		f := refresh.Fetch(feedID, feedURL)
@@ -3925,6 +3972,7 @@ func (m *Model) setArticleReadCmd(article db.Article, read, advance bool) tea.Cm
 // setArticleStarredCmd persists a save/unsave off the update loop.
 func (m *Model) setArticleStarredCmd(article db.Article, starred bool) tea.Cmd {
 	database := m.db
+	learning := m.cfg.AI.LearningEnabled
 	return func() tea.Msg {
 		msg := ArticleStarUpdatedMsg{
 			ArticleID:  article.ID,
@@ -3937,6 +3985,12 @@ func (m *Model) setArticleStarredCmd(article db.Article, starred bool) tea.Cmd {
 		}
 		if err := database.SetStarred(article.ID, starred); err != nil {
 			msg.Err = err
+		} else if learning || !starred {
+			if err := database.RecordInterestActivity(article, "star", starred, time.Now()); err != nil {
+				return tea.Batch(func() tea.Msg { return msg }, func() tea.Msg {
+					return ErrMsg{Err: fmt.Errorf("article saved, but interest recording failed: %w", err)}
+				})()
+			}
 		}
 		return msg
 	}
@@ -4033,6 +4087,15 @@ func (m *Model) clearStatusCmd() tea.Cmd {
 
 func (m Model) openBrowserCmd(url string) tea.Cmd {
 	browser := m.cfg.Display.Browser
+	database := m.db
+	learning := m.cfg.AI.LearningEnabled
+	var article db.Article
+	if !m.groupSelected() && len(m.filteredArticles) > 0 && m.articleCursor < len(m.filteredArticles) {
+		candidate := m.filteredArticles[m.articleCursor]
+		if candidate.Link == url {
+			article = candidate
+		}
+	}
 	return func() tea.Msg {
 		var cmd *exec.Cmd
 		if browser != "" {
@@ -4045,7 +4108,14 @@ func (m Model) openBrowserCmd(url string) tea.Cmd {
 				cmd = exec.Command("xdg-open", url)
 			}
 		}
-		_ = cmd.Start()
+		if err := cmd.Run(); err != nil {
+			return ErrMsg{Err: fmt.Errorf("open browser: %w", err)}
+		}
+		if learning && database != nil && article.Link != "" {
+			if err := database.RecordInterestActivity(article, "browser", true, time.Now()); err != nil {
+				return ErrMsg{Err: fmt.Errorf("record reading interest: %w", err)}
+			}
+		}
 		return nil
 	}
 }
@@ -4345,6 +4415,7 @@ func (m *Model) applyManualUpdatePreview() {
 	}
 	m.cfg.Updates.LastCheckedUnix = now.Unix()
 	m.settings = newSettings(m.cfg, m.settingsUpdateState())
+	m.settings.learningDB = m.db
 	m.settings.setStorageState(m.settingsStorageState())
 	m.settings.setFocusedPane(settingsPaneDetail)
 	m.settings.setActiveSection(ssUpdates)

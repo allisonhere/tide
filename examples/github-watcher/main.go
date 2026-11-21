@@ -65,6 +65,8 @@ type canvas struct {
 }
 type watcher struct {
 	mu            sync.Mutex
+	token         string
+	pollMinutes   int
 	peer          *pluginapi.Peer
 	client        *http.Client
 	repos         []string
@@ -84,7 +86,7 @@ type watcher struct {
 }
 
 func newWatcher() *watcher {
-	return &watcher{client: &http.Client{Timeout: 8 * time.Second}, info: map[string]repoInfo{}, read: map[string]bool{}, saved: map[string]bool{}, rateRemaining: 60}
+	return &watcher{client: &http.Client{Timeout: 8 * time.Second}, info: map[string]repoInfo{}, read: map[string]bool{}, saved: map[string]bool{}, rateRemaining: 60, pollMinutes: 30}
 }
 func main() {
 	w := newWatcher()
@@ -92,7 +94,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		ticker := time.NewTicker(30 * time.Minute)
+		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for {
 			select {
@@ -283,6 +285,43 @@ func (w *watcher) filtered() []item {
 	}
 	return out
 }
+func (w *watcher) refreshIfDue() {
+	w.mu.Lock()
+	due := time.Since(w.lastRefresh) >= time.Duration(w.pollMinutes)*time.Minute
+	w.mu.Unlock()
+	if due {
+		w.refresh()
+	}
+}
+func (w *watcher) loadSettings() error {
+	if w.peer == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	value, _, err := w.peer.GetSetting(ctx, "refresh_minutes")
+	if err != nil {
+		return errors.New("Settings unavailable")
+	}
+	minutes, err := strconv.Atoi(value)
+	if err != nil || minutes < 1 || minutes > 1440 {
+		return errors.New("Refresh interval must be 1–1440 minutes")
+	}
+	token, _, err := w.peer.GetSecret(ctx, "github_token")
+	if err != nil {
+		return errors.New("Credential unavailable; check Plugin Manager settings")
+	}
+	for _, r := range token {
+		if r < 33 || r > 126 {
+			return errors.New("Invalid GitHub token")
+		}
+	}
+	w.mu.Lock()
+	w.token = token
+	w.pollMinutes = minutes
+	w.mu.Unlock()
+	return nil
+}
 func (w *watcher) refresh() {
 	w.mu.Lock()
 	if w.loading || (!w.rateReset.IsZero() && time.Now().Before(w.rateReset)) {
@@ -292,6 +331,15 @@ func (w *watcher) refresh() {
 	w.loading = true
 	repos := append([]string(nil), w.repos...)
 	w.mu.Unlock()
+	if err := w.loadSettings(); err != nil {
+		w.mu.Lock()
+		w.token = ""
+		w.status = err.Error()
+		w.loading = false
+		w.lastRefresh = time.Now()
+		w.mu.Unlock()
+		return
+	}
 	var all []item
 	infos := map[string]repoInfo{}
 	status := "Ready"
@@ -316,9 +364,13 @@ func (w *watcher) refresh() {
 func (w *watcher) get(path string, out any) error {
 	w.mu.Lock()
 	reset := w.rateReset
+	token := w.token
 	w.mu.Unlock()
 	if !reset.IsZero() && time.Now().Before(reset) {
 		return fmt.Errorf("rate limited until %s", reset.Format("15:04"))
+	}
+	if !strings.HasPrefix(path, "/repos/") || strings.ContainsAny(path, "\r\n") {
+		return errors.New("Invalid API path")
 	}
 	req, err := http.NewRequest(http.MethodGet, "https://api.github.com"+path, nil)
 	if err != nil {
@@ -326,9 +378,14 @@ func (w *watcher) get(path string, out any) error {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Tide-GitHub-Watcher")
-	resp, err := w.client.Do(req)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := *w.client
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("GitHub request failed")
 	}
 	defer resp.Body.Close()
 	remaining, _ := strconv.Atoi(resp.Header.Get("X-Ratelimit-Remaining"))
@@ -341,6 +398,12 @@ func (w *watcher) get(path string, out any) error {
 		w.rateReset = time.Unix(resetUnix, 0)
 	}
 	w.mu.Unlock()
+	if resp.StatusCode == 401 {
+		return errors.New("GitHub authentication failed; update the access token in Plugin Manager settings")
+	}
+	if resp.StatusCode == 403 && resp.Header.Get("X-Ratelimit-Remaining") != "0" && resp.Header.Get("Retry-After") == "" {
+		return errors.New("GitHub access denied; check token permissions")
+	}
 	if resp.StatusCode == 403 || resp.StatusCode == 429 {
 		w.mu.Lock()
 		if w.rateReset.IsZero() || time.Now().After(w.rateReset) {
@@ -356,7 +419,10 @@ func (w *watcher) get(path string, out any) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("GitHub HTTP %d", resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(out); err != nil {
+		return errors.New("Invalid GitHub response")
+	}
+	return nil
 }
 func (w *watcher) fetchRepo(repo string) (repoInfo, []item, error) {
 	parts := strings.Split(repo, "/")

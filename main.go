@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"io"
@@ -67,6 +68,23 @@ func run() (code int, restartExec string) {
 		return 1, ""
 	}
 	defer database.Close()
+	pluginRoot, pluginRootErr := plugins.DefaultRoot()
+	if sourceRoot, development := plugins.SourceCheckoutRoot(); development {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := plugins.BuildDevelopmentBundles(ctx, sourceRoot)
+		cancel()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error building development plugins:", err)
+			return 1, ""
+		}
+		if pluginRootErr == nil {
+			installer := plugins.Installer{Root: pluginRoot, Store: database, TideVersion: version}
+			if err := plugins.RefreshInstalledDevelopmentBundles(database, installer); err != nil {
+				fmt.Fprintln(os.Stderr, "error refreshing development plugins:", err)
+				return 1, ""
+			}
+		}
+	}
 	pluginSupervisor := plugins.NewSupervisor(database, 5*time.Second)
 	defer pluginSupervisor.Close()
 	if !safeMode {
@@ -90,8 +108,7 @@ func run() (code int, restartExec string) {
 
 	// --preview-manual-update: open Settings on Updates with a demo manual-install command (dev UI).
 	model := ui.NewModel(database, cfg, resolvedVersion(), previewManualUpdate)
-	pluginRoot, err := plugins.DefaultRoot()
-	if err == nil {
+	if pluginRootErr == nil {
 		model.SetPluginRuntime(pluginSupervisor, plugins.Installer{Root: pluginRoot, Store: database, TideVersion: version})
 	}
 

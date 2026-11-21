@@ -1806,6 +1806,9 @@ func (fm *FeedManager) exportCmd() tea.Cmd {
 
 		outlines := make([]opml.Outline, 0, len(feeds))
 		for _, f := range feeds {
+			if f.Kind == "plugin" {
+				continue
+			}
 			outlines = append(outlines, opml.Outline{
 				Text:   f.Title,
 				Title:  f.Title,
@@ -2663,6 +2666,11 @@ func renderTextInput(input textinput.Model, width int, focused bool, compactSecr
 	input.PlaceholderStyle = lipgloss.NewStyle().Background(fieldBg).Foreground(placeholderFg)
 	input.Cursor.Style = lipgloss.NewStyle().Background(chrome.accent).Foreground(chrome.accentFg)
 	input.Cursor.TextStyle = lipgloss.NewStyle().Background(chrome.accent).Foreground(chrome.accentFg)
+	if !focused {
+		// A blurred input still renders its cursor cell; keep it plain so only the focused field shows one.
+		input.Cursor.Style = lipgloss.NewStyle().Background(fieldBg).Foreground(chrome.text)
+		input.Cursor.TextStyle = input.Cursor.Style
+	}
 
 	rendered := ""
 	if compactSecretPreview && !focused && input.Value() != "" {

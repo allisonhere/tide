@@ -18,22 +18,23 @@ var identifier = regexp.MustCompile(`^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*){2,}$`)
 var semver = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][0-9A-Za-z.-]+)?$`)
 
 type Manifest struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Description   string            `json:"description"`
-	Author        string            `json:"author"`
-	License       string            `json:"license"`
-	Homepage      string            `json:"homepage,omitempty"`
-	Version       string            `json:"version"`
-	APIRange      string            `json:"api_range"`
-	TideRange     string            `json:"tide_range"`
-	Entrypoints   map[string]string `json:"entrypoints"`
-	Permissions   []string          `json:"permissions,omitempty"`
-	Capabilities  []string          `json:"capabilities,omitempty"`
-	Events        []string          `json:"events,omitempty"`
-	Configuration json.RawMessage   `json:"configuration,omitempty"`
-	UI            []UIContribution  `json:"ui,omitempty"`
-	Dependencies  []Dependency      `json:"dependencies,omitempty"`
+	CredentialNamespaces []string          `json:"credential_namespaces,omitempty"`
+	ID                   string            `json:"id"`
+	Name                 string            `json:"name"`
+	Description          string            `json:"description"`
+	Author               string            `json:"author"`
+	License              string            `json:"license"`
+	Homepage             string            `json:"homepage,omitempty"`
+	Version              string            `json:"version"`
+	APIRange             string            `json:"api_range"`
+	TideRange            string            `json:"tide_range"`
+	Entrypoints          map[string]string `json:"entrypoints"`
+	Permissions          []string          `json:"permissions,omitempty"`
+	Capabilities         []string          `json:"capabilities,omitempty"`
+	Events               []string          `json:"events,omitempty"`
+	Configuration        json.RawMessage   `json:"configuration,omitempty"`
+	UI                   []UIContribution  `json:"ui,omitempty"`
+	Dependencies         []Dependency      `json:"dependencies,omitempty"`
 }
 type UIContribution struct {
 	ID    string `json:"id"`
@@ -51,6 +52,8 @@ var knownPermissions = map[string]bool{
 	"articles.open":           true,
 	"articles.selection.read": true, "articles.annotations.write": true, "feeds.read": true,
 	"feeds.write": true, "notifications.create": true, "browser.open": true,
+	"publications.write": true, "credentials.read": true, "credentials.request": true, "ai.generate": true, "view.invalidate": true,
+	"settings.read": true, "settings.write": true, "secrets.read": true,
 	"clipboard.write": true, "storage": true, "network": true, "export.write": true,
 }
 
@@ -84,6 +87,20 @@ func ReadManifest(dir string) (Manifest, error) {
 	return ParseManifest(data)
 }
 func (m Manifest) Validate() error {
+	seenNamespaces := map[string]bool{}
+	if len(m.CredentialNamespaces) > 16 {
+		return errors.New("too many credential namespaces")
+	}
+	for _, namespace := range m.CredentialNamespaces {
+		if !settingKey.MatchString(namespace) || seenNamespaces[namespace] {
+			return errors.New("invalid credential namespace")
+		}
+		seenNamespaces[namespace] = true
+	}
+
+	if _, err := m.Settings(); err != nil {
+		return err
+	}
 	if !identifier.MatchString(m.ID) {
 		return fmt.Errorf("invalid reverse-domain plugin id %q", m.ID)
 	}

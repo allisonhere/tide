@@ -31,6 +31,9 @@ type Fetched struct {
 // Fetch downloads one feed and converts its items. On failure only FeedID and
 // Result are set, and Result.Err says why.
 func Fetch(feedID int64, url string) Fetched {
+	if strings.HasPrefix(url, "tide-plugin://") {
+		return Fetched{FeedID: feedID, Result: &feed.FetchResult{Feed: &feed.ParsedFeed{}}}
+	}
 	result := feed.FetchFeed(url)
 	f := Fetched{FeedID: feedID, Result: result}
 	if !result.IsSuccess() {
@@ -152,6 +155,13 @@ type Summary struct {
 // does. One feed's failure is recorded in the summary and does not stop the
 // rest.
 func All(database *db.DB, feeds []db.Feed, workers int, mute []string) Summary {
+	filtered := make([]db.Feed, 0, len(feeds))
+	for _, f := range feeds {
+		if f.Kind != "plugin" {
+			filtered = append(filtered, f)
+		}
+	}
+	feeds = filtered
 	workers = max(1, workers)
 	jobs := make(chan db.Feed)
 	var (

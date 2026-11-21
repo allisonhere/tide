@@ -15,9 +15,16 @@ import (
 )
 
 // Host serves permission-controlled plugin-initiated JSON-RPC requests. Tide
-// does not pass a database handle, secrets, or unrestricted filesystem APIs to
-// the plugin process.
+// exposes only explicitly granted data and declared credentials, never a database
+// handle or unrestricted filesystem APIs.
 type Host struct {
+	PublicationsChanged func(context.Context) error
+
+	Jobs              *HostJobs
+	Invalidate        func(context.Context) error
+	RequestCredential func(context.Context, CredentialPrompt) error
+
+	Secrets     SecretStore
 	DB          *db.DB
 	PluginID    string
 	OpenArticle func(context.Context, int64) error
@@ -46,6 +53,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		Path    string `json:"path"`
 		Content string `json:"content"`
 		Mode    string `json:"mode"`
+		Setting string `json:"setting"`
 	}
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -58,7 +66,11 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		"host/articles.open":        "articles.open",
 		"host/notifications.create": "notifications.create", "host/clipboard.write": "clipboard.write",
 		"host/feeds.list": "feeds.read", "host/storage.get": "storage", "host/storage.put": "storage", "host/storage.delete": "storage",
-		"host/browser.open": "browser.open",
+		"host/browser.open":        "browser.open",
+		"host/publications.source": "publications.write", "host/publications.ensure": "publications.write", "host/publications.publish": "publications.write", "host/publications.get": "publications.write", "host/publications.list": "publications.write",
+		"host/ai.cancel": "ai.generate", "host/ai.start": "ai.generate", "host/ai.status": "ai.generate", "host/view.invalidate": "view.invalidate",
+		"host/credentials.request": "credentials.request", "host/credentials.status": "credentials.request", "host/credentials.get": "credentials.read", "host/credentials.list": "credentials.read",
+		"host/settings.get": "settings.read", "host/settings.set": "settings.write", "host/secrets.get": "secrets.read",
 		"host/export.roots": "export.write", "host/export.write": "export.write",
 	}[method]
 	if permission == "" {
@@ -76,7 +88,27 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		return nil, hostError(ctx.Err())
 	default:
 	}
+	if strings.HasPrefix(method, "host/publications.") {
+		return h.handlePublication(ctx, method, raw)
+	}
+	if strings.HasPrefix(method, "host/credentials.") || strings.HasPrefix(method, "host/ai.") || method == "host/view.invalidate" {
+		return h.handleJobs(ctx, method, raw)
+	}
 	switch method {
+	case "host/settings.get", "host/secrets.get":
+		store := SettingsStore{DB: h.DB, PluginID: h.PluginID, Secrets: h.Secrets}
+		value, found, err := store.Get(ctx, p.Key, method == "host/secrets.get")
+		if err != nil {
+			return nil, &RPCError{Code: -32603, Message: "setting or credential unavailable"}
+		}
+		return map[string]any{"value": value, "found": found}, nil
+	case "host/settings.set":
+		store := SettingsStore{DB: h.DB, PluginID: h.PluginID}
+		if err := store.Set(ctx, p.Key, p.Setting, false); err != nil {
+			return nil, &RPCError{Code: -32602, Message: "invalid setting"}
+		}
+		return nil, nil
+
 	case "host/articles.get":
 		a, err := h.DB.GetArticleByID(p.ID)
 		if err != nil {

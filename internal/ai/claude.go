@@ -20,7 +20,7 @@ func (c *claude) Summarize(ctx context.Context, title, content string) (string, 
 func (c *claude) Generate(ctx context.Context, prompt string) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":      "claude-haiku-4-5-20251001",
-		"max_tokens": 300,
+		"max_tokens": 2048,
 		"messages": []map[string]string{
 			{"role": "user", "content": prompt},
 		},

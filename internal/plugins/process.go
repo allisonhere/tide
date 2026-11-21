@@ -59,12 +59,16 @@ type Process struct {
 }
 
 type diagnosticBuffer struct {
-	mu   sync.Mutex
-	data []byte
+	suppressed bool
+	mu         sync.Mutex
+	data       []byte
 }
 
 func (b *diagnosticBuffer) Write(p []byte) (int, error) {
 	n := len(p)
+	if b.suppressed {
+		return n, nil
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(p) > 16<<10 {
@@ -79,6 +83,9 @@ func (b *diagnosticBuffer) Write(p []byte) (int, error) {
 func (b *diagnosticBuffer) String() string {
 	if b == nil {
 		return ""
+	}
+	if b.suppressed {
+		return "Diagnostics disabled for plugins with secret access."
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -141,7 +148,7 @@ func StartWithHandler(ctx context.Context, dir string, m Manifest, timeout time.
 		return nil, err
 	}
 	// stderr is captured in a bounded ring and never written to the terminal.
-	diagnostics := &diagnosticBuffer{}
+	diagnostics := &diagnosticBuffer{suppressed: hasGrant(m.Permissions, "secrets.read") || hasGrant(m.Permissions, "credentials.read")}
 	cmd.Stderr = diagnostics
 	if err := cmd.Start(); err != nil {
 		return nil, err

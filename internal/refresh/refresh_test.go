@@ -136,3 +136,16 @@ func TestStoreMutesOnlyNewArticles(t *testing.T) {
 		t.Fatalf("expected existing articles left alone, got %d unread", n)
 	}
 }
+
+func TestGeneratedSourcesAreNotFetched(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	database, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	summary := All(database, []db.Feed{{ID: 1, URL: "https://should-never-be-contacted.invalid", Kind: "plugin"}}, 1, nil)
+	if summary.Feeds != 0 || len(summary.Failed) != 0 {
+		t.Fatalf("generated source was fetched: %+v", summary)
+	}
+}

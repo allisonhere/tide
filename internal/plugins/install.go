@@ -108,6 +108,112 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 	}
 	return install, nil
 }
+
+// RefreshDevelopmentDirectory atomically replaces the managed package bytes
+// for an already reviewed build of the same plugin version. It cannot change
+// identity, version, permissions, or the managed install path.
+func (i Installer) RefreshDevelopmentDirectory(source string, current db.PluginInstallation, approved []string) error {
+	manifest, err := ReadManifest(source)
+	if err != nil {
+		return err
+	}
+	if manifest.ID != current.ID || manifest.Version != current.Version || !samePermissions(manifest.Permissions, approved) {
+		return errors.New("development refresh requires the reviewed plugin version and permissions")
+	}
+	target := filepath.Join(i.Root, current.ID, current.Version)
+	actualTarget, err := filepath.Abs(current.Path)
+	if err != nil {
+		return err
+	}
+	expectedTarget, err := filepath.Abs(target)
+	if err != nil || actualTarget != expectedTarget {
+		return errors.New("development refresh target is outside the managed plugin root")
+	}
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(parent, ".refresh-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := copyPackage(source, stage); err != nil {
+		return err
+	}
+	if _, err := ReadManifest(stage); err != nil {
+		return err
+	}
+	backup := filepath.Join(parent, ".previous-"+current.Version)
+	_ = os.RemoveAll(backup)
+	if err := os.Rename(target, backup); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, target); err != nil {
+		_ = os.Rename(backup, target)
+		return err
+	}
+	if err := os.RemoveAll(backup); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RefreshInstalledDevelopmentBundles makes already-installed repository
+// plugins match the working tree. Running from a source checkout is an explicit
+// development action, so an installed repository plugin follows its source
+// version and manifest grants. Plugins the user has never installed stay out.
+func RefreshInstalledDevelopmentBundles(database *db.DB, installer Installer) error {
+	installed, err := database.ListPlugins()
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]BundledPlugin)
+	for _, bundle := range DiscoverBundled(BundledRoots()) {
+		byID[bundle.Manifest.ID] = bundle
+	}
+	for _, current := range installed {
+		bundle, ok := byID[current.ID]
+		if !ok {
+			continue
+		}
+		grants, err := database.ListPluginPermissions(current.ID)
+		if err != nil {
+			return err
+		}
+		approval := Approval{Confirmed: true, Permissions: bundle.Manifest.Permissions}
+		if bundle.Manifest.Version == current.Version {
+			if err := installer.RefreshDevelopmentDirectory(bundle.Path, current, bundle.Manifest.Permissions); err != nil {
+				return fmt.Errorf("refresh %s: %w", current.ID, err)
+			}
+			if !samePermissions(bundle.Manifest.Permissions, grants) {
+				if _, err := installer.Rollback(current, current.Version, approval); err != nil {
+					return fmt.Errorf("activate %s development permissions: %w", current.ID, err)
+				}
+			}
+			continue
+		}
+		target := filepath.Join(installer.Root, current.ID, bundle.Manifest.Version)
+		if _, err := os.Stat(target); err == nil {
+			candidate := current
+			candidate.Version = bundle.Manifest.Version
+			candidate.Path = target
+			if err := installer.RefreshDevelopmentDirectory(bundle.Path, candidate, bundle.Manifest.Permissions); err != nil {
+				return fmt.Errorf("refresh %s candidate: %w", current.ID, err)
+			}
+			if _, err := installer.Rollback(current, bundle.Manifest.Version, approval); err != nil {
+				return fmt.Errorf("activate %s development version: %w", current.ID, err)
+			}
+			continue
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if _, err := installer.InstallDirectory(bundle.Path, approval); err != nil {
+			return fmt.Errorf("upgrade %s development version: %w", current.ID, err)
+		}
+	}
+	return nil
+}
 func samePermissions(want, got []string) bool {
 	if len(want) != len(got) {
 		return false

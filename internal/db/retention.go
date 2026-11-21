@@ -14,12 +14,13 @@ import (
 // how many rows went. The articles_fts delete trigger keeps the search index in
 // step, so nothing extra is needed to stop pruned items turning up in search.
 //
-// Three kinds of article survive regardless of age, because each one represents
+// Four kinds of article survive regardless of age, because each one represents
 // something the user did rather than something a feed handed over:
 //
 //   - starred articles, which are the Saved view;
 //   - articles with a stored AI summary, which cost a request to produce;
-//   - unread articles, which the user has not had a chance to see yet.
+//   - unread articles, which the user has not had a chance to see yet;
+//   - plugin-published editions, which are user-created historical snapshots.
 //
 // Articles with no publication date are also left alone. A missing date reads
 // as the epoch, and pruning on that would empty a whole feed the first time it
@@ -30,6 +31,7 @@ func (db *DB) PruneReadArticles(cutoff time.Time) (int64, error) {
 		WHERE read = 1
 		  AND starred = 0
 		  AND summary = ''
+          AND feed_id NOT IN (SELECT id FROM feeds WHERE kind='plugin')
 		  AND published_at > 0
 		  AND published_at < ?
 	`, cutoff.Unix())

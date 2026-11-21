@@ -20,6 +20,21 @@ import (
 )
 
 type pluginManagerState struct {
+	credential        *plugins.CredentialPrompt
+	credentialPlugin  string
+	credentialReturn  string
+	invalidatePending bool
+
+	bundled       []plugins.BundledPlugin
+	bundledCursor int
+
+	info       map[string]pluginDisplayInfo
+	menuCursor int
+	flowOffset int
+
+	settings      []plugins.SettingValue
+	settingCursor int
+
 	items            []db.PluginInstallation
 	grants           map[string][]string
 	diagnosticLines  []string
@@ -47,6 +62,12 @@ type pluginManagerState struct {
 	rollbackManifest plugins.Manifest
 }
 type pluginManagerMsg struct {
+	bundled []plugins.BundledPlugin
+
+	info map[string]pluginDisplayInfo
+
+	settings []plugins.SettingValue
+
 	op       string
 	items    []db.PluginInstallation
 	grants   map[string][]string
@@ -79,13 +100,17 @@ func (m Model) loadPluginsCmd() tea.Cmd {
 			return pluginManagerMsg{op: "list", err: err}
 		}
 		grants := make(map[string][]string, len(items))
+		info := make(map[string]pluginDisplayInfo, len(items))
 		for _, item := range items {
+			if manifest, readErr := plugins.ReadManifest(item.Path); readErr == nil && manifest.ID == item.ID {
+				info[item.ID] = pluginDisplayInfo{Name: manifest.Name, Description: manifest.Description}
+			}
 			grants[item.ID], err = database.ListPluginPermissions(item.ID)
 			if err != nil {
 				return pluginManagerMsg{op: "list", err: err}
 			}
 		}
-		return pluginManagerMsg{op: "list", items: items, grants: grants}
+		return pluginManagerMsg{op: "list", items: items, grants: grants, info: info, bundled: plugins.DiscoverBundled(plugins.BundledRoots())}
 	}
 }
 func (m Model) fetchPluginCatalogCmd(rawURL string) tea.Cmd {
@@ -191,7 +216,7 @@ func (m Model) inspectRollbackCmd(p db.PluginInstallation) tea.Cmd {
 			}
 		}
 		if len(versions) == 0 {
-			return pluginManagerMsg{op: "rollback_inspect", err: fmt.Errorf("no previous package version available")}
+			return pluginManagerMsg{op: "rollback_inspect", err: fmt.Errorf("there is no previous version saved on this computer")}
 		}
 		sort.Slice(versions, func(i, j int) bool { return versions[i] > versions[j] })
 		target := versions[0]
@@ -320,6 +345,17 @@ func (m Model) removePluginCmd(p db.PluginInstallation) tea.Cmd {
 			}
 			return pluginManagerMsg{op: "remove", err: err}
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		clearErr := (plugins.SettingsStore{DB: database, PluginID: p.ID, Secrets: plugins.OSSecrets{}}).ClearSecrets(ctx)
+		cancel()
+		if clearErr != nil {
+			_ = os.Rename(stagedPackage, packageRoot)
+			_ = os.RemoveAll(stage)
+			if supervisor != nil && p.Enabled {
+				supervisor.Start(p)
+			}
+			return pluginManagerMsg{op: "remove", err: clearErr}
+		}
 		if err := database.RemovePlugin(p.ID); err != nil {
 			_ = os.Rename(stagedPackage, packageRoot)
 			_ = os.RemoveAll(stage)
@@ -337,10 +373,11 @@ func (m Model) removePluginCmd(p db.PluginInstallation) tea.Cmd {
 func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
 	supervisor := m.pluginSupervisor
 	database := m.db
-	width, height := max(1, m.width-4), max(1, m.height-4)
+	panelWidth, panelHeight := pluginManagementSize(m.width, m.height)
+	width, height := max(1, panelWidth), max(1, panelHeight-2)
 	theme := m.styles.Theme.Name
 	articleID := m.contentArticleID
-	if articleID == 0 && len(m.filteredArticles) > 0 && m.articleCursor < len(m.filteredArticles) {
+	if articleID == 0 && !m.groupSelected() && len(m.filteredArticles) > 0 && m.articleCursor < len(m.filteredArticles) {
 		articleID = m.filteredArticles[m.articleCursor].ID
 	}
 	selectedText := ""
@@ -381,23 +418,39 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		return m, nil
 	}
 	switch msg.op {
+	case "credential_complete":
+		m.pluginManager.mode = m.pluginManager.credentialReturn
+		m.pluginManager.credential = nil
+		if m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) {
+			m.pluginManager.seq++
+			return m, m.renderPluginViewCmd(m.pluginManager.items[m.pluginManager.cursor].ID, m.pluginManager.seq, "")
+		}
+		return m, nil
+
+	case "settings":
+		m.pluginManager.settings = msg.settings
+		m.pluginManager.settingCursor = min(m.pluginManager.settingCursor, max(0, len(msg.settings)-1))
+		m.pluginManager.mode = "settings"
+		m.pluginManager.status = ""
+
 	case "catalog":
 		m.pluginManager.catalog = msg.catalog
 		m.pluginManager.catalogCursor = 0
 		m.pluginManager.updatesOnly = false
 		m.pluginManager.mode = "catalog"
-		m.pluginManager.status = fmt.Sprintf("%d plugins in registry", len(msg.catalog.Plugins))
+		m.pluginManager.status = ""
 	case "updates":
 		m.pluginManager.catalog = msg.catalog
 		m.pluginManager.catalogCursor = 0
 		m.pluginManager.updatesOnly = true
 		m.pluginManager.mode = "catalog"
-		m.pluginManager.status = fmt.Sprintf("%d compatible updates", len(m.pluginManager.catalogMatches(m.currentVersion)))
+		m.pluginManager.status = fmt.Sprintf("%d updates available", len(m.pluginManager.catalogMatches(m.currentVersion)))
 	case "github":
+		m.pluginManager.flowOffset = 0
 		p := msg.catalog.Plugins[0]
 		release, artifact, ok := p.CompatibleArtifact(m.currentVersion)
 		if !ok {
-			m.pluginManager.status = "No compatible GitHub release artifact"
+			m.pluginManager.status = "This release has no plugin download for your computer and Tide version."
 			return m, nil
 		}
 		m.pluginManager.catalog = msg.catalog
@@ -405,13 +458,17 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		m.pluginManager.selectedRelease = release
 		m.pluginManager.selectedArtifact = artifact
 		m.pluginManager.mode = "catalog_review"
-		m.pluginManager.status = "Review this GitHub release before installation"
+		m.pluginManager.status = ""
 	case "rollback_inspect":
+		m.pluginManager.flowOffset = 0
 		m.pluginManager.rollbackTarget = msg.path
 		m.pluginManager.rollbackManifest = msg.manifest
 		m.pluginManager.mode = "rollback_review"
-		m.pluginManager.status = "Review previous package permissions before rollback"
+		m.pluginManager.status = ""
 	case "view":
+		if m.pluginManager.mode != "view" {
+			return m, m.pluginVisibilityCmd(false)
+		}
 		if msg.seq != m.pluginManager.seq {
 			return m, nil
 		}
@@ -436,20 +493,31 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		} else {
 			m.pluginManager.status = msg.err.Error()
 		}
+		if m.pluginManager.invalidatePending && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) {
+			m.pluginManager.invalidatePending = false
+			m.pluginManager.seq++
+			m.pluginManager.busy = true
+			return m, m.renderPluginViewCmd(m.pluginManager.items[m.pluginManager.cursor].ID, m.pluginManager.seq, "")
+		}
 		return m, nil
 	case "list":
 		m.pluginManager.items = msg.items
 		m.pluginManager.grants = msg.grants
+		m.pluginManager.info = msg.info
+		m.pluginManager.bundled = msg.bundled
+		m.pluginManager.bundledCursor = min(m.pluginManager.bundledCursor, max(0, len(msg.bundled)-1))
 		if m.pluginManager.cursor >= len(msg.items) {
 			m.pluginManager.cursor = max(0, len(msg.items)-1)
 		}
 	case "inspect":
+		m.pluginManager.flowOffset = 0
 		m.pluginManager.pending = msg.manifest
 		m.pluginManager.path = msg.path
 		m.pluginManager.archiveSHA = msg.checksum
 		m.pluginManager.mode = "review"
-		m.pluginManager.status = "Review permissions before installing"
+		m.pluginManager.status = ""
 	case "export_inspect":
+		m.pluginManager.flowOffset = 0
 		m.pluginManager.exportPath = msg.path
 		m.pluginManager.mode = "export_review"
 		m.pluginManager.status = "Review the directory before granting write access"
@@ -458,32 +526,163 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 		m.pluginManager.status = "Export directory approved"
 	case "install", "toggle", "remove", "rollback":
 		m.pluginManager.mode = "list"
-		m.pluginManager.status = msg.op + " complete"
+		m.pluginManager.status = map[string]string{"install": "Plugin added. Select it and press Enter to open it.", "toggle": "Plugin updated.", "remove": "Plugin removed.", "rollback": "Previous version restored."}[msg.op]
 		return m, m.loadPluginsCmd()
 	}
 	return m, nil
 }
 func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	s := &m.pluginManager
+	if s.mode != "view" {
+		width, _ := pluginManagementSize(m.width, m.height)
+		s.input.Width = max(1, width-8)
+	}
 	if s.busy {
 		if msg.String() == "esc" {
 			m.overlay = overlayNone
+			return m, m.pluginVisibilityCmd(false)
 		}
 		return m, nil
 	}
+	if s.mode == "add_menu" || s.mode == "actions" || s.mode == "advanced" {
+		choices := m.pluginMenuChoices(s.mode)
+		if len(choices) == 0 {
+			s.mode = "list"
+			return m, nil
+		}
+		switch msg.String() {
+		case "esc":
+			s.mode = "list"
+			s.status = ""
+		case "j", "down":
+			s.menuCursor = min(len(choices)-1, s.menuCursor+1)
+		case "k", "up":
+			s.menuCursor = max(0, s.menuCursor-1)
+		case "enter":
+			if s.menuCursor < len(choices) {
+				choice := choices[s.menuCursor]
+				s.menuCursor = 0
+				s.status = ""
+				s.flowOffset = 0
+				if choice.next != "" {
+					s.mode = choice.next
+					return m, nil
+				}
+				s.mode = "list"
+				return m.handlePluginManagerKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(choice.key)})
+			}
+		}
+		return m, nil
+	}
+	if s.mode == "details" {
+		switch msg.String() {
+		case "esc":
+			s.mode = "actions"
+			s.menuCursor = 0
+		case "j", "down":
+			s.flowOffset++
+		case "k", "up":
+			s.flowOffset = max(0, s.flowOffset-1)
+		}
+		return m, nil
+	}
+	if s.mode == "catalog_review" || s.mode == "review" || s.mode == "rollback_review" || s.mode == "export_review" || s.mode == "remove" {
+		switch msg.String() {
+		case "j", "down":
+			s.flowOffset++
+			return m, nil
+		case "k", "up":
+			s.flowOffset = max(0, s.flowOffset-1)
+			return m, nil
+		}
+	}
 	switch s.mode {
+	case "credential":
+		if msg.String() == "esc" {
+			s.input.SetValue("")
+			s.busy = true
+			return m, m.completePluginCredentialCmd("", true)
+		}
+		if msg.String() == "enter" {
+			value := s.input.Value()
+			s.input.SetValue("")
+			s.busy = true
+			return m, m.completePluginCredentialCmd(value, false)
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
+	case "bundled":
+		switch msg.String() {
+		case "esc":
+			s.mode = "list"
+		case "j", "down":
+			s.bundledCursor = min(max(0, len(s.bundled)-1), s.bundledCursor+1)
+		case "k", "up":
+			s.bundledCursor = max(0, s.bundledCursor-1)
+		case "enter":
+			if s.bundledCursor < len(s.bundled) {
+				p := s.bundled[s.bundledCursor]
+				s.busy = true
+				return m, m.inspectPluginCmd(p.Path)
+			}
+		}
+		return m, nil
+	case "settings":
+		switch msg.String() {
+		case "esc":
+			s.mode = "list"
+		case "j", "down":
+			s.settingCursor = min(max(0, len(s.settings)-1), s.settingCursor+1)
+		case "k", "up":
+			s.settingCursor = max(0, s.settingCursor-1)
+		case "enter":
+			if s.settingCursor < len(s.settings) {
+				v := s.settings[s.settingCursor]
+				s.input = textinput.New()
+				s.input.CharLimit = 4096
+				s.input.Width = max(10, min(60, m.width-8))
+				s.input.Focus()
+				if v.Field.Secret {
+					s.input.EchoMode = textinput.EchoPassword
+					s.input.EchoCharacter = '•'
+					s.input.Placeholder = "New secret (empty clears)"
+				} else {
+					s.input.SetValue(v.Value)
+				}
+				s.mode = "setting_edit"
+			}
+		}
+		return m, nil
+	case "setting_edit":
+		if msg.String() == "esc" {
+			s.input.SetValue("")
+			s.mode = "settings"
+			return m, nil
+		}
+		if msg.String() == "enter" && s.settingCursor < len(s.settings) && s.cursor < len(s.items) {
+			field := s.settings[s.settingCursor].Field
+			s.mode = "settings"
+			value := s.input.Value()
+			s.input.SetValue("")
+			s.busy = true
+			return m, m.savePluginSettingCmd(s.items[s.cursor].ID, field, value)
+		}
+		var cmd tea.Cmd
+		s.input, cmd = s.input.Update(msg)
+		return m, cmd
 	case "view":
 		switch msg.String() {
 		case "esc", "P":
 			s.mode = "list"
 			s.status = ""
-			return m, nil
+			return m, m.pluginVisibilityCmd(false)
 		case "ctrl+c":
-			return m, tea.Quit
+			return m, tea.Batch(m.pluginVisibilityCmd(false), tea.Quit)
 		case "S":
 			m.settings = newSettings(m.cfg, m.settingsUpdateState())
 			m.overlay = overlaySettings
-			return m, nil
+			return m, m.pluginVisibilityCmd(false)
 		}
 		if s.frame.Mode == "declarative" && (msg.String() == "tab" || msg.String() == "shift+tab") {
 			ids := s.frame.Document.FocusableIDs()
@@ -632,6 +831,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					s.selectedCatalog = selected
 					s.selectedRelease = release
 					s.selectedArtifact = artifact
+					s.flowOffset = 0
 					s.mode = "catalog_review"
 				}
 			}
@@ -696,6 +896,43 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if s.cursor > 0 {
 			s.cursor--
 		}
+	case "a":
+		s.mode = "add_menu"
+		s.menuCursor = 0
+		s.status = ""
+	case "m":
+		s.mode = "actions"
+		if len(s.items) == 0 {
+			s.mode = "advanced"
+		}
+		s.menuCursor = 0
+		s.status = ""
+	case "t":
+		s.mode = "details"
+		s.flowOffset = 0
+	case "s":
+		if s.cursor < len(s.items) {
+			if pluginHasCapability(s.items[s.cursor], "settings.view") {
+				if !s.items[s.cursor].Enabled {
+					s.mode = "actions"
+					s.menuCursor = 0
+					s.status = "This plugin is turned off. Turn it on before changing its settings."
+					return m, nil
+				}
+				s.mode = "view"
+				s.focusID = ""
+				s.seq++
+				s.busy = true
+				return m, m.renderPluginViewCmd(s.items[s.cursor].ID, s.seq, "settings")
+			}
+			s.busy = true
+			return m, m.loadPluginSettingsCmd(s.items[s.cursor].ID)
+		}
+	case "D":
+		if s.cursor < len(s.items) {
+			s.busy = true
+			return m, m.loadPluginSettingsCmd(s.items[s.cursor].ID)
+		}
 	case "l":
 		if s.cursor < len(s.items) {
 			text := ""
@@ -712,17 +949,21 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.input.Width = max(20, min(60, m.width-8))
 		s.input.Focus()
 		s.mode = "path"
-		s.status = "Install from a local plugin directory or ZIP"
+		s.status = ""
 	case "c":
 		if m.cfg.Plugins.RegistryURL == "" {
-			s.status = "Set a registry URL with u"
+			s.mode = "advanced"
+			s.menuCursor = 0
+			s.status = "No plugin catalog is connected. Choose Set catalog address to connect one."
 			return m, nil
 		}
 		s.busy = true
 		return m, m.fetchPluginCatalogCmd(m.cfg.Plugins.RegistryURL)
 	case "U":
 		if m.cfg.Plugins.RegistryURL == "" {
-			s.status = "Set a registry URL with u"
+			s.mode = "advanced"
+			s.menuCursor = 0
+			s.status = "No plugin catalog is connected. Choose Set catalog address to connect one."
 			return m, nil
 		}
 		s.busy = true
@@ -733,13 +974,13 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		s.input.SetValue(m.cfg.Plugins.RegistryURL)
 		s.input.Focus()
 		s.mode = "registry_url"
-		s.status = "Registry URL"
+		s.status = ""
 	case "h":
 		s.input = textinput.New()
 		s.input.Placeholder = "https://github.com/owner/repository"
 		s.input.Focus()
 		s.mode = "github_url"
-		s.status = "Inspect a published GitHub plugin release"
+		s.status = ""
 	case "b":
 		if s.cursor < len(s.items) {
 			s.busy = true
@@ -752,7 +993,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			s.input.Width = max(20, min(60, m.width-8))
 			s.input.Focus()
 			s.mode = "export_path"
-			s.status = "Approve an export directory for " + s.items[s.cursor].ID
+			s.status = ""
 		}
 	case "e", " ":
 		if s.cursor < len(s.items) {
@@ -761,12 +1002,24 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		if s.cursor < len(s.items) {
+			s.flowOffset = 0
 			s.mode = "remove"
 		}
 	case "r":
 		s.busy = true
 		return m, m.loadPluginsCmd()
 	case "enter":
+		if len(s.items) == 0 && len(s.bundled) > 0 {
+			s.mode = "bundled"
+			s.bundledCursor = 0
+			return m, nil
+		}
+		if s.cursor < len(s.items) && !s.items[s.cursor].Enabled {
+			s.mode = "actions"
+			s.menuCursor = 0
+			s.status = "This plugin is turned off. Choose Turn on to use it."
+			return m, nil
+		}
 		if s.cursor < len(s.items) && s.items[s.cursor].Enabled {
 			s.mode = "view"
 			s.focusID = ""
@@ -777,8 +1030,93 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+func (m Model) loadPluginSettingsCmd(id string) tea.Cmd {
+	database := m.db
+	return func() tea.Msg {
+		values, err := (plugins.SettingsStore{DB: database, PluginID: id}).List()
+		return pluginManagerMsg{op: "settings", settings: values, err: err}
+	}
+}
+func (m Model) savePluginSettingCmd(id string, field plugins.SettingField, value string) tea.Cmd {
+	database := m.db
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		store := plugins.SettingsStore{DB: database, PluginID: id, Secrets: plugins.OSSecrets{}}
+		if err := store.Set(ctx, field.Key, value, field.Secret); err != nil {
+			return pluginManagerMsg{op: "settings", err: err}
+		}
+		values, err := store.List()
+		return pluginManagerMsg{op: "settings", settings: values, err: err}
+	}
+}
+func (m Model) renderPluginSettings() string {
+	s := m.pluginManager
+	title := "TIDE  /  PLUGIN SETTINGS"
+	if s.cursor < len(s.items) {
+		title = "Settings  /  " + m.pluginName(s.items[s.cursor].ID)
+	}
+	lines := []string{title, "↑/↓ Choose a setting  ·  Enter Edit  ·  Esc Back", ""}
+	if len(s.settings) == 0 {
+		lines = append(lines, "There are no settings to change for this plugin.")
+	}
+	start := max(0, s.settingCursor-max(1, m.height-10)+1)
+	end := min(len(s.settings), start+max(1, m.height-10))
+	for i := start; i < end; i++ {
+		v := s.settings[i]
+		marker := "  "
+		if i == s.settingCursor {
+			marker = "› "
+		}
+		value := v.Value
+		if v.Field.Secret {
+			value = "not set"
+			if v.Configured {
+				value = "configured"
+			}
+		}
+		lines = append(lines, marker+v.Field.Title+"  "+value)
+	}
+	if s.mode == "setting_edit" {
+		lines = append(lines, "", s.input.View(), "Enter save  ·  Esc cancel")
+	}
+	if s.status != "" {
+		lines = append(lines, "", s.status)
+	}
+	if s.busy {
+		lines = append(lines, "Working…")
+	}
+	return m.renderPluginPage(strings.Join(lines, "\n"), m.styles.Theme.Bg, m.styles.Theme.Fg)
+}
+
+// renderPluginPage budgets content separately from padding, then bounds the
+// final frame. Bubble Tea clips oversized frames from the top.
+func (m Model) renderPluginPage(content string, bg, fg lipgloss.Color) string {
+	width, height := max(1, m.width), max(1, m.height)
+	horizontal, vertical := min(2, max(0, (width-1)/2)), min(1, max(0, (height-1)/2))
+	content = clampView(content, width-2*horizontal, height-2*vertical, bg)
+	frame := lipgloss.NewStyle().Width(width).Height(height).Background(bg).Foreground(fg).Padding(vertical, horizontal).Render(content)
+	return clampView(frame, width, height, bg)
+}
 func (m Model) renderPluginManager() string {
 	s := m.pluginManager
+	if s.mode == "credential" {
+		title := "Credential"
+		if s.credential != nil {
+			title = s.credential.Title
+		}
+		lines := []string{title, "The value stays hidden after you save it.", "", s.input.View(), "", "Enter Save  ·  Esc Cancel"}
+		if s.status != "" {
+			lines = append(lines, s.status)
+		}
+		return m.renderPluginPage(strings.Join(lines, "\n"), m.styles.Theme.Bg, m.styles.Theme.Fg)
+	}
+	if s.mode == "bundled" {
+		return m.renderBundledPlugins()
+	}
+	if s.mode == "settings" || s.mode == "setting_edit" {
+		return m.renderPluginSettings()
+	}
 	if s.mode == "diagnostics" {
 		lines := []string{"TIDE  /  PLUGIN DIAGNOSTICS", "j/k scroll  ·  r refresh  ·  Esc back", ""}
 		if len(s.diagnosticLines) == 0 || (len(s.diagnosticLines) == 1 && s.diagnosticLines[0] == "") {
@@ -787,7 +1125,7 @@ func (m Model) renderPluginManager() string {
 			offset := min(s.diagnosticOffset, len(s.diagnosticLines)-1)
 			lines = append(lines, s.diagnosticLines[offset:]...)
 		}
-		return clampView(strings.Join(lines, "\n"), max(1, m.width-4), max(1, m.height-2), m.styles.Theme.Bg)
+		return m.renderPluginPage(strings.Join(lines, "\n"), m.styles.Theme.Bg, m.styles.Theme.Fg)
 	}
 	if s.mode == "view" {
 		return m.renderPluginView()
@@ -795,154 +1133,81 @@ func (m Model) renderPluginManager() string {
 	if strings.HasPrefix(s.mode, "catalog") {
 		return m.renderPluginCatalog()
 	}
-	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
-	if accent == "" {
-		accent = fg
+	if s.mode == "add_menu" || s.mode == "actions" || s.mode == "advanced" {
+		return m.renderPluginMenu()
 	}
-	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
-	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
-	var lines []string
-	lines = append(lines, heading.Render("TIDE  /  PLUGINS"), dim.Render("Installed   ·   c discover  ·   U updates  ·   h GitHub  ·   u registry URL"), "")
-	if len(s.items) == 0 {
-		lines = append(lines, "No plugins installed.", "")
+	if s.mode == "details" {
+		return m.renderPluginDetails()
 	}
-	for idx, p := range s.items {
-		mark := "  "
-		if idx == s.cursor {
-			mark = "› "
-		}
-		state := "disabled"
-		if p.Enabled {
-			state = "enabled"
-		}
-		row := fmt.Sprintf("%s%-38s  %-12s  %s", mark, p.ID, p.Version, state)
-		if idx == s.cursor {
-			row = heading.Render(row)
-		}
-		lines = append(lines, row)
+	if s.mode == "" || s.mode == "list" {
+		return m.renderPluginHome()
 	}
-	if len(s.items) > 0 && s.cursor < len(s.items) {
-		p := s.items[s.cursor]
-		lines = append(lines, "", heading.Render("DETAILS"), "Package  "+p.Path, "Installed  "+p.InstalledAt.Format("2006-01-02"))
-		permissions := strings.Join(s.grants[p.ID], ", ")
-		if permissions == "" {
-			permissions = "none"
-		}
-		lines = append(lines, "Permissions  "+permissions)
-		if m.pluginSupervisor != nil {
-			for _, state := range m.pluginSupervisor.States() {
-				if state.ID == p.ID {
-					lines = append(lines, fmt.Sprintf("Runtime  %s   Restarts  %d", state.Status, state.Restarts))
-					if !state.LastStarted.IsZero() {
-						lines = append(lines, "Last started  "+state.LastStarted.Format("2006-01-02 15:04:05"))
-					}
-					break
-				}
-			}
-		}
-		if p.LastError != "" {
-			lines = append(lines, "Error  "+p.LastError)
-		}
-	}
-	lines = append(lines, "")
-	switch s.mode {
-	case "path":
-		lines = append(lines, heading.Render("LOCAL DIRECTORY OR ZIP"), s.input.View(), "Enter inspect  ·  Esc cancel")
-	case "registry_url":
-		lines = append(lines, heading.Render("REGISTRY URL"), s.input.View(), "Enter save and browse  ·  Esc cancel")
-	case "github_url":
-		lines = append(lines, heading.Render("GITHUB REPOSITORY"), s.input.View(), "Enter inspect published release  ·  Esc cancel")
-	case "rollback_review":
-		lines = append(lines, heading.Render("ROLL BACK TO "+s.rollbackTarget+"?"), "Plugin  "+s.rollbackManifest.Name, "Permissions  "+strings.Join(s.rollbackManifest.Permissions, ", "), "y activate previous package  ·  n cancel")
-	case "export_path":
-		lines = append(lines, heading.Render("EXPORT DIRECTORY"), s.input.View(), "Enter inspect  ·  Esc cancel")
-	case "export_review":
-		lines = append(lines, heading.Render("APPROVE EXPORT DIRECTORY?"), s.exportPath, "This plugin can create Markdown files anywhere beneath this directory.", "y approve  ·  n cancel")
-	case "review":
-		lines = append(lines, heading.Render("INSTALL "+s.pending.Name+"  "+s.pending.Version), s.pending.Description, "Author  "+s.pending.Author, "License  "+s.pending.License, "Permissions  "+strings.Join(s.pending.Permissions, ", "), "Native plugins run as your user; permissions only limit Tide API access.", "y approve and install  ·  n cancel")
-		if s.archiveSHA != "" {
-			lines = append(lines, "ZIP SHA-256  "+s.archiveSHA)
-		}
-	case "remove":
-		lines = append(lines, heading.Render("REMOVE PLUGIN AND DATA?"), "y remove  ·  n cancel")
-	default:
-		lines = append(lines, dim.Render("c discover  ·  U updates  ·  h GitHub  ·  u registry  ·  i local  ·  b rollback  ·  g export path  ·  e enable/disable  ·  d remove  ·  l logs  ·  r reload  ·  Esc close"))
-	}
-	if s.status != "" {
-		lines = append(lines, "", s.status)
-	}
-	if s.busy {
-		lines = append(lines, "Working…")
-	}
-	content := strings.Join(lines, "\n")
-	content = clampView(content, max(1, m.width-4), max(1, m.height-2), bg)
-	return lipgloss.NewStyle().Width(max(1, m.width-4)).Height(max(1, m.height-2)).Background(bg).Foreground(fg).Padding(1, 2).Render(content)
+	return m.renderPluginFlow()
 }
+
 func (m Model) renderPluginCatalog() string {
 	s := m.pluginManager
-	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
-	if accent == "" {
-		accent = fg
+	if s.mode == "catalog_review" {
+		p := s.selectedCatalog
+		body := []string{"Version " + s.selectedRelease.Version + "  ·  By " + p.Author, ""}
+		body = append(body, pluginAccessLines(p.Permissions)...)
+		body = append(body, "", "Only install plugins from people you trust.", "Plugins run programs on your computer with your user account's access.")
+		return m.pluginScreen("Add "+p.Name+"?", p.Description, body, "y Add plugin  ·  n Cancel  ·  ↑/↓ Read access list", s.flowOffset)
 	}
-	heading := lipgloss.NewStyle().Foreground(accent).Bold(true)
-	dim := lipgloss.NewStyle().Foreground(m.styles.Theme.Dimmed)
-	title := "TIDE  /  DISCOVER"
+	title := "Browse plugins"
 	if s.updatesOnly {
-		title = "TIDE  /  UPDATES"
+		title = "Plugin updates"
 	}
-	lines := []string{heading.Render(title), dim.Render("Registry  " + m.cfg.Plugins.RegistryURL), ""}
+	intro := "Choose a plugin to read about it before installing."
 	if s.mode == "catalog_search" {
-		lines = append(lines, "Search: "+s.input.View(), "")
-	} else {
-		lines = append(lines, "Search: "+s.query, "")
+		intro = "Search: " + s.input.View()
+	} else if s.query != "" {
+		intro = "Search: " + s.query
 	}
 	matches := s.catalogMatches(m.currentVersion)
+	var body []string
 	if len(matches) == 0 {
-		lines = append(lines, "No matching plugins")
+		message := "No plugins match your search."
+		if s.query == "" {
+			message = "This catalog has no plugins available for your computer and Tide version."
+			if s.updatesOnly {
+				message = "Your installed plugins have no updates in this catalog."
+			}
+		}
+		body = append(body, message)
 	}
-	for idx, p := range matches {
+	capacity := max(1, m.height-13)
+	start := max(0, s.catalogCursor-capacity+1)
+	end := min(len(matches), start+capacity)
+	for i := start; i < end; i++ {
+		p := matches[i]
 		prefix := "  "
-		if idx == s.catalogCursor {
+		if i == s.catalogCursor {
 			prefix = "› "
 		}
-		trust := "community"
-		if p.Official {
-			trust = "official (registry)"
-		}
-		release, _, compatible := p.CompatibleArtifact(m.currentVersion)
-		version := "—"
-		if compatible {
-			version = release.Version
-		}
-		row := fmt.Sprintf("%s%-28s  %-10s  %-20s  %s", prefix, p.Name, version, p.Category, trust)
-		if idx == s.catalogCursor {
-			row = heading.Render(row)
-		}
-		lines = append(lines, row)
+		body = append(body, prefix+p.Name)
 	}
 	if s.catalogCursor < len(matches) {
 		p := matches[s.catalogCursor]
-		lines = append(lines, "", heading.Render(p.Name), p.Description, "Author  "+p.Author+"   License  "+p.License, "Permissions  "+strings.Join(p.Permissions, ", "))
+		body = append(body, "", p.Description)
+		if release, _, ok := p.CompatibleArtifact(m.currentVersion); ok {
+			label := "Version "
+			if s.updatesOnly {
+				label = "New version "
+			}
+			body = append(body, label+release.Version)
+		}
 	}
-	if s.mode == "catalog_review" {
-		p := s.selectedCatalog
-		lines = append(lines, "", heading.Render("INSTALL "+p.Name+"  "+s.selectedRelease.Version), "Artifact  "+s.selectedArtifact.URL, "SHA-256  "+s.selectedArtifact.SHA256, "Changelog  "+strings.ReplaceAll(s.selectedRelease.Changelog, "\n", "  ↵  "), "Requested permissions  "+strings.Join(p.Permissions, ", "), "Native plugins run as your user; API grants are not an OS sandbox.", "y approve and install  ·  n cancel")
-	} else {
-		lines = append(lines, "", dim.Render("/ search  ·  Enter inspect/install  ·  j/k navigate  ·  Esc installed"))
+	footer := "↑/↓ Choose  ·  Enter Review plugin  ·  / Search  ·  Esc Back"
+	if s.mode == "catalog_search" {
+		footer = "Enter Search  ·  Esc Cancel"
 	}
-	if s.status != "" {
-		lines = append(lines, "", s.status)
-	}
-	if s.busy {
-		lines = append(lines, "Working…")
-	}
-	content := clampView(strings.Join(lines, "\n"), max(1, m.width-4), max(1, m.height-2), bg)
-	return lipgloss.NewStyle().Width(max(1, m.width-4)).Height(max(1, m.height-2)).Background(bg).Foreground(fg).Padding(1, 2).Render(content)
+	return m.pluginScreen(title, intro, body, footer, 0)
 }
 func (m Model) renderPluginView() string {
 	s := m.pluginManager
 	bg, fg, accent := m.styles.Theme.Bg, m.styles.Theme.Fg, m.styles.Theme.BorderFocus
-	width, height := max(1, m.width-4), max(1, m.height-4)
+	width, height := max(1, m.width), max(1, m.height-2)
 	var body string
 	var err error
 	switch s.frame.Mode {
@@ -959,11 +1224,46 @@ func (m Model) renderPluginView() string {
 	if s.status != "" {
 		body = s.status + "\n" + body
 	}
-	footer := "Esc exit view  ·  S settings  ·  Ctrl+C quit"
+	footer := "Esc plugins  ·  s settings  ·  Ctrl+C quit"
 	if s.cursor < len(s.items) {
 		footer = s.items[s.cursor].ID + "  ·  " + footer
 	}
 	frame := body + "\n" + footer
-	frame = clampView(frame, m.width, m.height, bg)
-	return lipgloss.NewStyle().Width(m.width).Height(m.height).Background(bg).Foreground(fg).Render(frame)
+	frame = clampView(frame, width, height, bg)
+	return lipgloss.NewStyle().Width(width).Height(height).Background(bg).Foreground(fg).Render(frame)
+}
+
+func (m Model) completePluginCredentialCmd(value string, cancelled bool) tea.Cmd {
+	supervisor := m.pluginSupervisor
+	id := m.pluginManager.credentialPlugin
+	request := m.pluginManager.credential
+	return func() tea.Msg {
+		if supervisor == nil || request == nil {
+			if cancelled {
+				return pluginManagerMsg{op: "credential_complete"}
+			}
+			return pluginManagerMsg{op: "credential_complete", err: fmt.Errorf("credential request expired")}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		err := supervisor.CompleteCredential(ctx, id, request.RequestID, value, cancelled)
+		if cancelled {
+			err = nil
+		}
+		return pluginManagerMsg{op: "credential_complete", err: err}
+	}
+}
+
+func (m Model) pluginVisibilityCmd(visible bool) tea.Cmd {
+	supervisor := m.pluginSupervisor
+	if supervisor == nil || m.pluginManager.cursor >= len(m.pluginManager.items) {
+		return nil
+	}
+	id := m.pluginManager.items[m.pluginManager.cursor].ID
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_ = supervisor.Call(ctx, id, "view/visibility", map[string]bool{"visible": visible}, nil)
+		return nil
+	}
 }

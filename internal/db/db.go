@@ -70,7 +70,7 @@ func (db *DB) init() error {
 
 // latestSchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. Bump it whenever a new migration block is added below.
-const latestSchemaVersion = 15
+const latestSchemaVersion = 17
 
 // migrateSchema applies incremental ALTER TABLE migrations tracked by
 // PRAGMA user_version so they are applied exactly once.
@@ -287,6 +287,45 @@ func (db *DB) migrateSchema() error {
 			return err
 		}
 	}
+	if version < 16 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS interest_activity(url TEXT PRIMARY KEY,title TEXT NOT NULL,categories TEXT NOT NULL,starred_at INTEGER NOT NULL DEFAULT 0,browser_at INTEGER NOT NULL DEFAULT 0)`,
+			`CREATE TABLE IF NOT EXISTS interest_suggestions(topic TEXT PRIMARY KEY,source_urls TEXT NOT NULL,source_titles TEXT NOT NULL,position INTEGER NOT NULL)`,
+			`PRAGMA user_version=16`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
+	if version < 17 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS interest_learning(id INTEGER PRIMARY KEY CHECK(id=1),ran_at INTEGER NOT NULL)`,
+			`PRAGMA user_version=17`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
 	// Later runs skip the migration block entirely, so probe the index to learn
 	// whether searching can use it.
 	db.ftsAvailable = db.probeFTS()

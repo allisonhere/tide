@@ -2,7 +2,10 @@ package ui
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -10,8 +13,11 @@ import (
 	"github.com/allisonhere/tide/internal/db"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
+
+var groupReferencePattern = regexp.MustCompile(`\[([0-9]+)\]`)
 
 var groupCoverageLabels = map[string]string{db.CoverageAll: "Entire folder", db.CoverageWeek: "Past seven days", db.CoverageUnread: "Unread only"}
 
@@ -30,6 +36,8 @@ type groupReader struct {
 	fingerprint    string
 	cached         *db.FolderSummary
 	titles         map[int64]string
+	stated         []string
+	learned        []string
 	source, offset int
 	err            string
 }
@@ -41,6 +49,8 @@ type groupLoadedMsg struct {
 	fingerprint string
 	cached      *db.FolderSummary
 	titles      map[int64]string
+	stated      []string
+	learned     []string
 	err         error
 }
 
@@ -86,14 +96,23 @@ func (m *Model) loadGroup() tea.Cmd {
 	seq := m.group.seq
 	m.group.loading = true
 	database := m.db
+	stated := append([]string(nil), m.cfg.AI.FocusTopics...)
+	learning := m.cfg.AI.LearningEnabled
 	return func() tea.Msg {
 		msg := groupLoadedMsg{groupKey: key, seq: seq}
+		learned, err := cachedLearnedTopics(database, learning, stated)
+		if err != nil {
+			msg.err = err
+			return msg
+		}
+		msg.stated, msg.learned = stated, learned
+		topics := groupTopics(stated, learned)
 		articles, fp, err := database.FolderSummaryInputs(key.id, key.coverage, time.Now())
 		if err != nil {
 			msg.err = err
 			return msg
 		}
-		msg.count, msg.fingerprint = len(articles), fp
+		msg.count, msg.fingerprint = len(articles), groupInputFingerprint(fp, topics)
 		msg.cached, msg.err = database.LoadFolderSummary(key.id, key.coverage)
 		msg.titles = map[int64]string{}
 		if msg.cached != nil {
@@ -118,6 +137,7 @@ func (m Model) finishGroupLoad(msg groupLoadedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.group.count, m.group.fingerprint, m.group.cached, m.group.titles = msg.count, msg.fingerprint, msg.cached, msg.titles
+	m.group.stated, m.group.learned = msg.stated, msg.learned
 	if msg.cached != nil {
 		m.group.source = clamp(m.group.source, 0, max(0, len(msg.cached.SourceIDs)-1))
 	}
@@ -140,6 +160,8 @@ func (m Model) generateGroup() (tea.Model, tea.Cmd) {
 	m.group.busy[key] = true
 	m.group.err = ""
 	database := m.db
+	stated := append([]string(nil), m.cfg.AI.FocusTopics...)
+	learning := m.cfg.AI.LearningEnabled
 	return m, func() tea.Msg {
 		msg := groupGeneratedMsg{groupKey: key}
 		articles, fp, err := database.FolderSummaryInputs(key.id, key.coverage, time.Now())
@@ -149,12 +171,20 @@ func (m Model) generateGroup() (tea.Model, tea.Cmd) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		themes, err := ai.SummarizeGroup(ctx, generator, articles)
+		var learned []string
+		if learning {
+			// Inference failing must never block the summary; the previous
+			// learned topics (if any) are used instead.
+			learned, _ = ai.RefreshLearnedInterests(ctx, generator, database, time.Now())
+			learned = dropStated(learned, stated)
+		}
+		topics := groupTopics(stated, learned)
+		themes, err := ai.SummarizeGroupFocused(ctx, generator, articles, ai.GroupFocus{Stated: stated, Learned: learned})
 		if err != nil {
 			msg.err = err
 			return msg
 		}
-		cached := db.FolderSummary{GeneratedAt: time.Now(), ArticleCount: len(articles), Fingerprint: fp}
+		cached := db.FolderSummary{GeneratedAt: time.Now(), ArticleCount: len(articles), Fingerprint: groupInputFingerprint(fp, topics)}
 		indexes := map[int64]int{}
 		var paragraphs []string
 		for _, theme := range themes {
@@ -190,6 +220,9 @@ func (m Model) groupContent(width int) string {
 	g := m.group
 	coverage := groupCoverageLabels[g.key.coverage]
 	lines := []string{"Group summary", fmt.Sprintf("%s · %d matching articles", coverage, g.count)}
+	if emphasis := groupEmphasis(g.stated, g.learned); emphasis != "" {
+		lines = append(lines, emphasis)
+	}
 	switch {
 	case g.busy[g.key]:
 		lines = append(lines, "Generating…")
@@ -227,7 +260,34 @@ func (m Model) groupContent(width int) string {
 			lines = append(lines, "↑/↓  Select source    Enter  Open in Tide")
 		}
 	}
-	return ansi.Wrap(ansi.Strip(strings.Join(lines, "\n")), max(1, width), "")
+	plain := ansi.Wrap(ansi.Strip(strings.Join(lines, "\n")), max(1, width), "")
+	bg := m.styles.Theme.Bg
+	base := lipgloss.NewStyle().Background(bg).Foreground(m.styles.Theme.Fg)
+	accent := base.Foreground(accentReadableOn(m.styles.Theme.BorderFocus, bg, 4.5))
+	heading := accent.Bold(true)
+	rendered := strings.Split(plain, "\n")
+	selected := false
+	for i, line := range rendered {
+		if strings.HasPrefix(line, "  [") {
+			selected = false
+		}
+		if strings.HasPrefix(line, "› ") {
+			selected = true
+		}
+		switch {
+		case line == "Group summary" || line == "Sources":
+			rendered[i] = heading.Render(line)
+			selected = false
+		case selected && line != "↑/↓  Select source    Enter  Open in Tide":
+			rendered[i] = heading.Render(line)
+		default:
+			line = groupReferencePattern.ReplaceAllStringFunc(line, func(ref string) string {
+				return accent.Bold(true).Render(ref) + base.Render("")
+			})
+			rendered[i] = base.Render(line)
+		}
+	}
+	return strings.Join(rendered, "\n")
 }
 
 func (m Model) groupViewport(width, height int) viewport.Model {
@@ -344,7 +404,7 @@ func (m *Model) revealGroupSource() {
 	content := m.groupContent(width)
 	lines := strings.Split(content, "\n")
 	for i, line := range lines {
-		if strings.HasPrefix(line, "› ") {
+		if strings.HasPrefix(ansi.Strip(line), "› ") {
 			if i < m.group.offset {
 				m.group.offset = i
 			}
@@ -354,4 +414,53 @@ func (m *Model) revealGroupSource() {
 			return
 		}
 	}
+}
+
+func groupInputFingerprint(articles string, topics []string) string {
+	if len(topics) == 0 {
+		return articles
+	}
+	data, _ := json.Marshal(topics)
+	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(articles), data...)))
+}
+
+// cachedLearnedTopics reads previously inferred topics without calling the
+// provider, so loading a summary never costs a request.
+func cachedLearnedTopics(database *db.DB, enabled bool, stated []string) ([]string, error) {
+	if !enabled || database == nil {
+		return nil, nil
+	}
+	learned, err := database.LearnedInterestTopics()
+	return dropStated(learned, stated), err
+}
+
+func dropStated(learned, stated []string) []string {
+	var out []string
+	for _, topic := range learned {
+		dup := false
+		for _, s := range stated {
+			if strings.EqualFold(s, topic) {
+				dup = true
+			}
+		}
+		if !dup {
+			out = append(out, topic)
+		}
+	}
+	return out
+}
+
+func groupTopics(stated, learned []string) []string {
+	return append(append([]string(nil), stated...), learned...)
+}
+
+func groupEmphasis(stated, learned []string) string {
+	var parts []string
+	if len(stated) > 0 {
+		parts = append(parts, "Focus: "+strings.Join(stated, ", "))
+	}
+	if len(learned) > 0 {
+		parts = append(parts, "Learned: "+strings.Join(learned, ", "))
+	}
+	return strings.Join(parts, " · ")
 }

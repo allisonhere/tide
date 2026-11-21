@@ -20,3 +20,6 @@ kitty-graphics-plan.md
 
 # Local release builds (deploy.sh)
 dist/
+
+# Compiled reference plugins; source and manifests remain tracked.
+/examples/*/bin/

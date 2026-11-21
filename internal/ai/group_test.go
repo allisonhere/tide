@@ -76,3 +76,58 @@ func TestSummarizeGroupBoundsRepairAttempts(t *testing.T) {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}
 }
+
+func TestGroupFocusTopicsReachEveryBatch(t *testing.T) {
+	var articles []db.Article
+	for i := int64(1); i < 12; i++ {
+		articles = append(articles, db.Article{ID: i, Content: strings.Repeat("a", 1600)})
+	}
+	calls := 0
+	g := groupGeneratorFunc(func(prompt string) (string, error) {
+		calls++
+		if !strings.Contains(prompt, "Reader focus topics: [\"Linux\"]") || !strings.Contains(prompt, "retaining broader coverage") {
+			t.Fatal("missing topic guidance")
+		}
+		_, body, ok := strings.Cut(prompt, groupPrompt)
+		if !ok {
+			t.Fatal("missing evidence")
+		}
+		var evidence []GroupTheme
+		if err := json.Unmarshal([]byte(body), &evidence); err != nil {
+			t.Fatal(err)
+		}
+		result, err := json.Marshal([]GroupTheme{{Text: "Finding", SourceIDs: evidence[0].SourceIDs}})
+		return string(result), err
+	})
+	if _, err := SummarizeGroup(context.Background(), g, articles, "Linux"); err != nil {
+		t.Fatal(err)
+	}
+	if calls < 3 {
+		t.Fatal("did not exercise reduction")
+	}
+}
+
+func TestGroupPromptSeparatesStatedAndLearnedTopics(t *testing.T) {
+	g := groupGeneratorFunc(func(prompt string) (string, error) {
+		if !strings.Contains(prompt, `Reader focus topics: ["Linux"]`) {
+			t.Fatal("missing stated topics")
+		}
+		if !strings.Contains(prompt, `Inferred reader interests (weaker than the focus topics): ["Cooking"]`) {
+			t.Fatal("missing learned topics")
+		}
+		return `[{"text":"Finding","source_ids":[1]}]`, nil
+	})
+	focus := GroupFocus{Stated: []string{"Linux"}, Learned: []string{"Cooking"}}
+	if _, err := SummarizeGroupFocused(context.Background(), g, []db.Article{{ID: 1}}, focus); err != nil {
+		t.Fatal(err)
+	}
+	plain := groupGeneratorFunc(func(prompt string) (string, error) {
+		if strings.Contains(prompt, "Inferred reader interests") || strings.Contains(prompt, "Reader focus topics") {
+			t.Fatal("topic text without topics")
+		}
+		return `[{"text":"Finding","source_ids":[1]}]`, nil
+	})
+	if _, err := SummarizeGroupFocused(context.Background(), plain, []db.Article{{ID: 1}}, GroupFocus{}); err != nil {
+		t.Fatal(err)
+	}
+}

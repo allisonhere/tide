@@ -63,7 +63,7 @@ func (m Model) dueFeeds(now time.Time) []db.Feed {
 	interval := m.autoRefreshInterval()
 	due := make([]db.Feed, 0, len(m.feeds))
 	for _, f := range m.feeds {
-		if m.isRemoteFeed(f.ID) {
+		if f.Kind == "plugin" || m.isRemoteFeed(f.ID) {
 			continue // remote feeds refresh through the source sync, not per-feed fetches
 		}
 		if interval > 0 && !f.LastFetched.IsZero() && now.Sub(f.LastFetched) < interval {
@@ -80,7 +80,7 @@ func (m Model) dueFeeds(now time.Time) []db.Feed {
 // duplicate fetches for the same feed.
 func (m *Model) enqueueRefresh(feeds []db.Feed, manual bool) tea.Cmd {
 	for _, f := range feeds {
-		if m.isRemoteFeed(f.ID) || m.refreshing[f.ID] || m.refreshQueued(f.ID) {
+		if f.Kind == "plugin" || m.isRemoteFeed(f.ID) || m.refreshing[f.ID] || m.refreshQueued(f.ID) {
 			continue
 		}
 		m.refreshQueue = append(m.refreshQueue, refreshTarget{feedID: f.ID, url: f.URL, manual: manual})

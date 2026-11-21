@@ -1,0 +1,36 @@
+{
+  "id": "dev.tide.daily-briefing",
+  "name": "Daily Briefing",
+  "description": "Build a personal daily dashboard and publish immutable briefings into your reader",
+  "author": "Tide contributors",
+  "license": "MIT",
+  "homepage": "https://github.com/allisonhere/tide",
+  "version": "0.4.0",
+  "api_range": "1.x",
+  "tide_range": ">=0.1.0",
+  "entrypoints": {
+    "linux/amd64": "bin/daily-briefing",
+    "linux/arm64": "bin/daily-briefing",
+    "windows/amd64": "bin/daily-briefing.exe"
+  },
+  "credential_namespaces": ["calendar", "traffic"],
+  "permissions": ["articles.metadata.read", "articles.open", "feeds.read", "storage", "settings.read", "network", "publications.write", "credentials.request", "credentials.read", "ai.generate", "view.invalidate"],
+  "capabilities": ["view", "settings.view"],
+  "events": ["feed.refreshed", "article.read_changed", "article.star_changed"],
+  "configuration": {
+    "fields": [
+      {"key":"lookback_hours","title":"New briefings: news lookback hours (1–168)","default":"24"},
+      {"key":"max_articles","title":"New briefings: maximum headlines (1–100)","default":"30"},
+      {"key":"per_feed","title":"New briefings: headlines per feed (1–20)","default":"5"},
+      {"key":"default_include_terms","title":"New briefings: topics to include (comma-separated)","default":""},
+      {"key":"default_exclude_terms","title":"New briefings: topics to skip (comma-separated)","default":""},
+      {"key":"default_unread_only","title":"New briefings: unread headlines only (true/false)","default":"true"},
+      {"key":"default_saved_only","title":"New briefings: saved headlines only (true/false)","default":"false"},
+      {"key":"default_weather_days","title":"New briefings: weather forecast days (1–7)","default":"1"},
+      {"key":"default_fahrenheit","title":"New briefings: use Fahrenheit (true/false)","default":"false"},
+      {"key":"default_dashboard","title":"New briefings: show dashboard view (true/false)","default":"true"},
+      {"key":"default_publish","title":"New briefings: publish a daily reader article (true/false)","default":"true"}
+    ]
+  },
+  "ui": [{"id":"briefing","title":"Daily Briefing","mode":"canvas"}]
+}

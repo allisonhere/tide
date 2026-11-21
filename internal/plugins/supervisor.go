@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/allisonhere/tide/internal/ai"
+	"github.com/allisonhere/tide/internal/config"
 	"github.com/allisonhere/tide/internal/db"
 	"sync"
 	"sync/atomic"
@@ -29,6 +31,11 @@ type RunningState struct {
 // UIAction is a host-owned navigation request. Plugins never mutate Bubble Tea
 // state directly; the UI receives this through a bounded channel.
 type UIAction struct {
+	PublicationsChanged bool
+
+	Credential *CredentialPrompt
+	Invalidate bool
+
 	PluginID      string
 	ArticleID     int64
 	Notification  string
@@ -37,6 +44,8 @@ type UIAction struct {
 }
 
 type supervised struct {
+	jobs *HostJobs
+
 	state         RunningState
 	diagnostics   string
 	process       *Process
@@ -118,6 +127,7 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 			err = fmt.Errorf("manifest ID %s does not match installed ID %s", manifest.ID, item.ID)
 		}
 		var p *Process
+		jobCtx, cancelJobs := context.WithCancel(ctx)
 		if err == nil {
 			var handler HostHandler
 			if database, ok := s.store.(*db.DB); ok {
@@ -131,7 +141,23 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 						return ctx.Err()
 					}
 				}
-				host := Host{DB: database, PluginID: item.ID, OpenArticle: func(callCtx context.Context, articleID int64) error {
+				jobs := NewHostJobs(jobCtx, func(callCtx context.Context, prompt string) (string, error) {
+					cfg, err := config.Load()
+					if err != nil {
+						return "", err
+					}
+					return ai.Generate(callCtx, cfg.AI, prompt)
+				})
+				s.mu.Lock()
+				slot.jobs = jobs
+				s.mu.Unlock()
+				host := Host{PublicationsChanged: func(callCtx context.Context) error {
+					return queue(callCtx, UIAction{PluginID: item.ID, PublicationsChanged: true})
+				}, Jobs: jobs, Invalidate: func(callCtx context.Context) error {
+					return queue(callCtx, UIAction{PluginID: item.ID, Invalidate: true})
+				}, RequestCredential: func(callCtx context.Context, prompt CredentialPrompt) error {
+					return queue(callCtx, UIAction{PluginID: item.ID, Credential: &prompt})
+				}, Secrets: OSSecrets{}, DB: database, PluginID: item.ID, OpenArticle: func(callCtx context.Context, articleID int64) error {
 					return queue(callCtx, UIAction{PluginID: item.ID, ArticleID: articleID})
 				}, Notify: func(callCtx context.Context, message string) error {
 					return queue(callCtx, UIAction{PluginID: item.ID, Notification: message})
@@ -160,6 +186,7 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 					cancel()
 				case <-ctx.Done():
 					_ = p.Close()
+					cancelJobs()
 					s.setState(item.ID, slot, "stopped", nil, crashes, nil)
 					return
 				case <-p.Done():
@@ -168,6 +195,7 @@ func (s *Supervisor) run(ctx context.Context, item db.PluginInstallation, slot *
 				}
 			}
 		}
+		cancelJobs()
 		if ctx.Err() != nil {
 			s.setState(item.ID, slot, "stopped", nil, crashes, nil)
 			return
@@ -316,4 +344,20 @@ func (s *Supervisor) Close() {
 		s.Stop(id)
 	}
 	s.wg.Wait()
+}
+
+// CompleteCredential resolves only a request belonging to the current process.
+func (s *Supervisor) CompleteCredential(ctx context.Context, id, requestID, value string, cancelled bool) error {
+	database, ok := s.store.(*db.DB)
+	if !ok {
+		return errors.New("credential store unavailable")
+	}
+	s.mu.RLock()
+	slot := s.plugins[id]
+	var jobs *HostJobs
+	if slot != nil {
+		jobs = slot.jobs
+	}
+	s.mu.RUnlock()
+	return jobs.CompleteCredential(ctx, database, OSSecrets{}, id, requestID, value, cancelled)
 }

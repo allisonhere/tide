@@ -32,6 +32,15 @@ func (s Styles) StarGlyph() string {
 	return "★"
 }
 
+// GroupSummaryGlyph marks the pinned group summary row. The emoji renders in
+// full color; plain UI falls back to text.
+func (s Styles) GroupSummaryGlyph() string {
+	if s.PlainUI {
+		return "S"
+	}
+	return "✨"
+}
+
 func aiConnectionStatusGlyph(plain bool, state aiConnectionState) string {
 	if plain {
 		switch state {

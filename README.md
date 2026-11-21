@@ -203,6 +203,16 @@ cd tide
 go build -o tide .
 ```
 
+## Included plugins
+
+This repository includes **Daily Briefing**, **GitHub Watcher**, **Story Threads**, **Markdown Export**, and **Hello World**. During development, start Tide with:
+
+```sh
+go run .
+```
+
+Source-checkout startup rebuilds the included plugins and upgrades repository plugins you previously installed to match the working tree. Press **Shift+P → a → Included with Tide** to choose one the first time. Plugins you never installed and external packages retain the normal review flow. See the [included plugins](examples/README.md) and [Plugin Manager guide](docs/plugins/manager.md).
+
 ## Usage
 
 ```bash

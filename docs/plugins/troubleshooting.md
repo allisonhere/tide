@@ -11,3 +11,5 @@
 Native plugin executables share your OS user privileges unless you add an external sandbox. Host grants do not restrict direct filesystem or network calls made by the executable.
 
 The process host retains the most recent 16 KiB of each process's stderr in memory, available through `Process.Diagnostics()`. Terminal control characters are sanitized. This buffer resets when a new process starts and can be viewed with `l` on the selected plugin in the Plugin Manager. Use `j`/`k` to scroll, `r` to refresh, and Escape to return. After a crash, the last process buffer remains available until the next process starts or the plugin is removed from the supervisor.
+
+- **Plugin settings:** Select an installed plugin and press `s`. Secret fields show configured/not-set status and masked input; empty input clears a credential. If saving fails, check that `secret-tool` is installed and your Secret Service is unlocked. There is no plaintext fallback; credential storage is currently Linux-only. Plugins declaring `secrets.read` have stderr capture disabled. GitHub Watcher reads settings again when refreshed with `r`.
