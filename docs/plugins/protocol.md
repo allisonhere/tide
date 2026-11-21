@@ -60,12 +60,12 @@ The package root contains `tide-plugin.json` with a reverse-domain `id`, name, d
 To try the Go example on Linux from the Tide repository:
 
 ```sh
-mkdir -p examples/hello-world/bin
-go build -o examples/hello-world/bin/hello-world ./examples/hello-world
+mkdir -p templates/hello-world/bin
+go build -o templates/hello-world/bin/hello-world ./templates/hello-world
 go run .
 ```
 
-Press `P`, then `i`; enter the absolute `examples/hello-world` directory, review its empty permission list, press `y`, and open it with Enter. Press `c` to switch from declarative components to a custom canvas. Build a new plugin by copying the example, choosing a unique ID, implementing `tide/initialize` and `view/render`, and packaging a compiled executable at the declared path. On Windows, build `bin/hello-world.exe` with `GOOS=windows GOARCH=amd64` and install the directory in Tide. The Go SDK is `github.com/allisonhere/tide/sdk/go/pluginapi`; other languages can implement the JSON-RPC framing directly.
+Press `P`, then `i`; enter the absolute `templates/hello-world` directory, review its empty permission list, press `y`, and open it with Enter. Press `c` to switch from declarative components to a custom canvas. Build a new plugin by copying the example, choosing a unique ID, implementing `tide/initialize` and `view/render`, and packaging a compiled executable at the declared path. On Windows, build `bin/hello-world.exe` with `GOOS=windows GOARCH=amd64` and install the directory in Tide. The Go SDK is `github.com/allisonhere/tide/sdk/go/pluginapi`; other languages can implement the JSON-RPC framing directly.
 
 Settings and secrets are restricted to the current plugin's declared configuration fields. Get methods return `{"value":"string","found":true}`. Public defaults return `found:false` with the default value; unset secrets return an empty value and `found:false`. A configured credential whose backend is unavailable or whose entry is missing returns an error. Public settings APIs reject secret fields. Secrets have no plugin-facing write method. See [manifest configuration](manifest.md#configuration) for storage and platform support.
 

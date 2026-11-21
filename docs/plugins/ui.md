@@ -12,4 +12,4 @@ Return `{"mode":"declarative","document":{"version":1,"root":COMPONENT}}`. Compo
 
 Return `{"mode":"canvas","canvas":{"width":W,"height":H,"runs":[...]}}`. A run has zero-based `x`, `y`, and `text`. Optional fields include `fg`, `bg`, `bold`, `italic`, `underline`, `dim`, `reverse`, and `interaction_id`. Each run is drawn into a validated cell grid. Tide checks Unicode display widths, bounds, overlaps, control characters, dimensions, and frame size. Plugins should provide a smaller text-first layout when width is tight. Terminal escape sequences and direct terminal writes are never accepted.
 
-The [Hello World example](../../examples/hello-world/main.go) demonstrates switching between both modes. GitHub Watcher and Story Threads show larger custom canvases. Graphics capabilities, embedded panels, and mouse interaction remain future protocol work.
+The [Hello World example](../../templates/hello-world/main.go) demonstrates switching between both modes. GitHub Watcher and Story Threads show larger custom canvases. Graphics capabilities, embedded panels, and mouse interaction remain future protocol work.

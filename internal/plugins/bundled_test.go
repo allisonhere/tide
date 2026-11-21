@@ -94,8 +94,8 @@ func TestBundledPackagesRun(t *testing.T) {
 		t.Skip("build repository plugins and set TIDE_TEST_BUNDLED=1")
 	}
 	packages := DiscoverBundled(BundledRoots())
-	if len(packages) != 5 {
-		t.Fatalf("expected five native packages; found %d", len(packages))
+	if len(packages) != 4 {
+		t.Fatalf("expected four native packages; found %d", len(packages))
 	}
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	database, err := db.Open()
@@ -231,8 +231,11 @@ func TestBundledPackagesRun(t *testing.T) {
 					t.Fatal(err)
 				}
 				data, _ = json.Marshal(frame)
-				if !strings.Contains(string(data), "Briefing settings") || !strings.Contains(string(data), "NEWS · Choose feeds") {
-					t.Fatal("host settings route did not open the plugin's grouped settings view")
+				// The host settings route opens on the Output section of the grouped sections list.
+				for _, want := range []string{"Briefing settings", "OUTPUT", "NEWS"} {
+					if !strings.Contains(string(data), want) {
+						t.Fatalf("host settings route did not open the plugin's grouped settings view (missing %q)", want)
+					}
 				}
 			}
 			switch frame.Mode {

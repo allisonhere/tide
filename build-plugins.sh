@@ -6,7 +6,7 @@ cd -- "$plugin_project_dir"
 plugin_platform="$(go env GOOS)-$(go env GOARCH)"
 plugin_suffix=""
 if [[ "$(go env GOOS)" == windows ]]; then plugin_suffix=".exe"; fi
-for plugin_name in daily-briefing github-watcher story-threads markdown-export hello-world; do
+for plugin_name in daily-briefing github-watcher story-threads markdown-export; do
   plugin_package="dist/plugins/$plugin_platform/$plugin_name"
   mkdir -p -- "$plugin_package/bin"
   go build -trimpath -o "$plugin_package/bin/$plugin_name$plugin_suffix" "./examples/$plugin_name"

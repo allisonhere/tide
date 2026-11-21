@@ -205,7 +205,7 @@ go build -o tide .
 
 ## Included plugins
 
-This repository includes **Daily Briefing**, **GitHub Watcher**, **Story Threads**, **Markdown Export**, and **Hello World**. During development, start Tide with:
+This repository includes **Daily Briefing**, **GitHub Watcher**, **Story Threads**, and **Markdown Export**. During development, start Tide with:
 
 ```sh
 go run .

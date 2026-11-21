@@ -19,7 +19,7 @@ func TestHelloWorldPluginEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join("..", "..")
-	manifest, err := os.ReadFile(filepath.Join(root, "examples", "hello-world", ManifestName))
+	manifest, err := os.ReadFile(filepath.Join(root, "templates", "hello-world", ManifestName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestHelloWorldPluginEndToEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "bin", name), "./examples/hello-world")
+	cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "bin", name), "./templates/hello-world")
 	cmd.Dir = root
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build example: %v\n%s", err, output)

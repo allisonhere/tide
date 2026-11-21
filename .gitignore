@@ -23,3 +23,4 @@ dist/
 
 # Compiled reference plugins; source and manifests remain tracked.
 /examples/*/bin/
+/templates/*/bin/

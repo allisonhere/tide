@@ -6,7 +6,7 @@ The main screen shows your installed plugins by name, with a description and an 
 
 ## Add a plugin
 
-If included plugins are available and none are installed yet, press **Enter** to choose one. Otherwise press **a** and choose **Included with Tide**. The picker offers Daily Briefing, GitHub Watcher, Story Threads, Markdown Export, and Hello World when built from this repo. Select one and press Enter to review it, then **y** to install. Installation makes a managed copy, so the original package stays untouched.
+If included plugins are available and none are installed yet, press **Enter** to choose one. Otherwise press **a** and choose **Included with Tide**. The picker offers Daily Briefing, GitHub Watcher, Story Threads, and Markdown Export when built from this repo. Select one and press Enter to review it, then **y** to install. Installation makes a managed copy, so the original package stays untouched.
 
 For other plugins, press **a** and choose where your plugin comes from:
 
@@ -49,4 +49,4 @@ To verify actual built executables without changing your normal installation:
 TIDE_TEST_BUNDLED=1 go test ./internal/plugins -run TestBundledPackagesRun
 ```
 
-This installs the five packages into a temporary database/directory, negotiates the protocol, requests each view, and checks its validity.
+This installs the four packages into a temporary database/directory, negotiates the protocol, requests each view, and checks its validity.

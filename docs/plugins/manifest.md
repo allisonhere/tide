@@ -19,7 +19,7 @@ Place `tide-plugin.json` at the package root. Tide accepts a UTF-8 JSON object u
 
 The currently recognized permission strings are `articles.metadata.read`, `articles.content.read`, `articles.state.write`, `articles.open`, `articles.selection.read`, `articles.annotations.write`, `feeds.read`, `feeds.write`, `notifications.create`, `browser.open`, `clipboard.write`, `storage`, `network`, `settings.read`, `settings.write`, `secrets.read`, and `export.write`. Tide currently implements only the host methods listed in [protocol.md](protocol.md). Declaring a permission does not make an unimplemented method available. `network` is descriptive; native processes can access the network directly unless an external OS sandbox is applied.
 
-Tide validates IDs, versions, supported API ranges, permission names, UI modes, and entrypoint paths. Some declared fields are reserved for future host features. See the [Hello World manifest](../../examples/hello-world/tide-plugin.json) for a complete example.
+Tide validates IDs, versions, supported API ranges, permission names, UI modes, and entrypoint paths. Some declared fields are reserved for future host features. See the [Hello World manifest](../../templates/hello-world/tide-plugin.json) for a complete example.
 
 Required dependencies must already be installed at a compatible version before installation or rollback. Optional dependencies may be absent or have a different version; plugin code should detect whether their features are available. Dependency IDs do not grant access to another plugin's private storage.
 
