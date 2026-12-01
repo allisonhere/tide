@@ -7,11 +7,48 @@ bundled into the app: Settings → Changelog.
 
 ### Added
 
-- Optional title wrapping for the headings list and article pane, controlled independently in Display settings (#14).
+- **Group summaries.** Press `s` on All Unread, a folder or a feed for an AI summary of its
+  articles as a few themes, each linked to its sources. `Shift+C` changes the coverage (all
+  articles, past seven days, unread only). Large runs ask first and show the estimated number of AI
+  calls, progress is shown while they work, and `Esc` cancels. Summaries are saved per feed or
+  folder and coverage.
+- **Interests** (**Settings → AI**): up to eight topics that guide group summaries, and an optional
+  **Also learn from my reading** setting, off by default, that infers more from the articles you
+  star or open in the browser. **Forget what Tide learned** clears it.
+- **Plugins.** Press `P`, or open **Settings → Plugins**, to add plugins from a folder, ZIP file,
+  GitHub release or catalog after reviewing the access they ask for, then configure, update, roll
+  back or remove them. The repository includes Daily Briefing, GitHub Watcher, Story Threads and
+  Markdown Export, plus a Go SDK for new ones. `tide --safe-mode` starts without them.
+- **Settings → Display → Appearance → Transparent background** (`transparent = true` under
+  `[display]`) lets your terminal's background opacity show through the theme background. Selected
+  rows, dialogs and the other surfaces stay solid.
 
-- **Settings → Display → Appearance → Transparent background** (`transparent = true` under `[display]`) lets
-  your terminal's background opacity show through the theme background. Selected rows, dialogs and
-  the other surfaces stay solid.
+### Changed
+
+- **Settings → About** is a new animated night sky with a **Buy me a coffee** button that opens
+  GitHub Sponsors. Plain-text themes keep the earlier layout, with a sponsor card.
+
+### Fixed
+
+- With background opacity set in the terminal (kitty, Ghostty and others), the whole of Tide looked
+  see-through: those terminals make every cell whose color matches their default background
+  transparent, and Tide set that default to the theme background it paints everywhere. Every theme
+  now has a solid background, the same color the theme picker shows.
+
+## v1.3.6
+
+No changes to the app since v1.3.5.
+
+## v1.3.5
+
+### Added
+
+- Optional title wrapping for the headings list and article pane, controlled independently in
+  Display settings (#14).
+
+## v1.3.4
+
+### Added
 
 - 32 new built-in themes, bringing the total to 51 across 23 families: One Dark Darker, Tokyo Night
   Storm and Moon, Dracula Alucard, GitHub, Kanagawa, Solarized, Everforest, Nightfox, Ayu, Palenight,
@@ -27,12 +64,14 @@ bundled into the app: Settings → Changelog.
   readable names ("Tokyo Night Storm"). Config files still use the original theme names.
 - Themes now come from the shared `tideui` library, so Tide and the other Tide apps stay in step.
 
+## v1.3.3
+
 ### Fixed
 
-- With background opacity set in the terminal (kitty, Ghostty and others), the whole of Tide looked
-  see-through: those terminals make every cell whose color matches their default background
-  transparent, and Tide set that default to the theme background it paints everywhere. Every theme
-  now has a solid background, the same color the theme picker shows.
+- Miniflux as a Google Reader source: All Unread lists its unread articles, and Tide copes with
+  its missing or empty unread counts and article streams, and with refused read tags.
+
+## v1.3.2
 
 ### Fixed
 

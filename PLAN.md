@@ -1,3 +1,6 @@
+> **Historical document.** This is an original implementation brief, kept for reference. It does
+> not describe the current code; see [README.md](README.md) and [STATUS.md](STATUS.md).
+
 # RSS TUI Reader — Implementation Plan
 
 ## Context

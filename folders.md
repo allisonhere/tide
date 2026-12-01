@@ -1,3 +1,6 @@
+> **Historical document.** This is an original implementation brief, kept for reference. It does
+> not describe the current code; see [README.md](README.md) and [STATUS.md](STATUS.md).
+
 You are implementing folder support for Tide, a terminal RSS reader built with Go,
 charmbracelet/bubbletea, charmbracelet/lipgloss, and modernc.org/sqlite.
 

@@ -1,16 +1,28 @@
-# Status — 2026-10-15
-
-Optional title wrapping is available in Settings → Display: **Wrap list titles** and **Wrap article title**. Both default off. In config, use `display.wrap_list_titles` and `display.wrap_article_title`.
-
+# Status — 2026-11-30
 
 ## Current branch: main
 
-Everything below is merged to `main`. Latest release: v1.3.1 (v1.3.0 plus two Omarchy bar fixes: the empty
-state printed raw JSON, and the bar polled every 60 s, now 5 s).
+Latest release: v1.3.6. The work under **Unreleased on main** is merged and pushed but not tagged.
 
 ## What's working
 
-### Since v1.2.1 (v1.3.0, not yet released)
+### Unreleased on main
+- **Group summaries** (`internal/ui/group_summary.go`, `group_progress.go`, `internal/ai/group.go`):
+  All Unread, folders and feeds, cached per scope and coverage in `group_summaries`; database schema
+  18. Local articles only. Not yet confirmed with a real AI provider, nor is interest learning.
+- **Interests** (`internal/ui/settings_interests.go`, `internal/ai/interests.go`,
+  `internal/db/interests.go`): stated topics plus opt-in learning from starred and browser-opened
+  articles.
+- **Plugins** (`internal/plugins`, `internal/ui/plugin_manager*.go`, `sdk/go/pluginapi`): see
+  `docs/plugins/`. The release workflow does not package the repository plugins.
+- **About** (`internal/ui/settings_about_ocean.go`, `settings_scene.go`): ocean scene ported from
+  TideMail; plain themes use the older `renderAboutSection`.
+
+### Released since v1.3.1
+- Update hardening (v1.3.2), Miniflux fixes (v1.3.3), shared `tideui` themes and grouped picker
+  (v1.3.4), title wrapping (v1.3.5, `display.wrap_list_titles` / `wrap_article_title`).
+
+### v1.3.0
 - **All Unread** virtual row under Saved (unread across local feeds), and folder rows that list
   their feeds' articles merged. Article loads carry the sidebar row kind they were made for
   (`ArticlesLoadedMsg.Kind`/`FolderID`), which replaced the old Saved sentinel feed id in the
@@ -66,8 +78,8 @@ state printed raw JSON, and the bar polled every 60 s, now 5 s).
   installing a second copy under `~/.local/bin`.
 
 ## Known issues / next up
-- Cut v1.3.0 with `./deploy.sh`. `deploy.sh` does not roll the changelog heading to the new
-  version, so after each release move new entries from **Unreleased** to a heading by hand
+- Cut the next release. `./deploy.sh` promotes the changelog's **Unreleased** section; the
+  `./release.sh` TUI (`cmd/release`) does not, so with it move the entries to a heading by hand
 - Merged views (All Unread, folders) and mute keywords cover local feeds only. Google Reader /
   FreshRSS feeds are fetched live per feed and never stored, so they appear only under their own
   rows

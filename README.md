@@ -1,8 +1,5 @@
 # Tide
 
-Optional title wrapping is available in Settings → Display: **Wrap list titles** and **Wrap article title**. Both default off. In config, use `display.wrap_list_titles` and `display.wrap_article_title`.
-
-
 ![Tide demo](tide.gif)
 
 A terminal RSS reader built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Lipgloss](https://github.com/charmbracelet/lipgloss).
@@ -11,6 +8,38 @@ The reusable themed UI toolkit derived from Tide is available as
 [`tideui`](https://github.com/allisonhere/tideui).
 
 ## What’s new
+
+These are on `main` and not yet in a release. To use them now,
+[build from source](#installation).
+
+**Group summaries: catch up on many articles at once.** Press `s` on **All
+Unread**, a folder or a feed and Tide boils its articles down to a few themes,
+each linked to the articles behind it. All Unread starts with the past seven
+days; `Shift+C` switches between all articles, the past week and unread only.
+Large runs show the estimated number of AI calls and ask first, progress is
+visible while they work, and `Esc` cancels. Tell Tide what you care about in
+**Settings → AI → Interests**, or let it learn from what you star and open. See
+[Group summaries](#group-summaries).
+
+**Plugins.** Press `P` to add, review and run plugins. The repository includes
+Daily Briefing, GitHub Watcher, Story Threads and Markdown Export, and there is
+a Go SDK for writing your own. See [Plugins](#plugins).
+
+**A new About screen.** **Settings → About** is now a night sky over a rolling
+tide, with a **Buy me a coffee** button.
+
+**Transparent background, if you want it.** Themes now stay solid when your
+terminal has background opacity set. **Settings → Display → Transparent
+background** lets the opacity through.
+
+### In recent releases
+
+**More themes (v1.3.4).** 51 built-in themes, and a theme picker grouped by
+family with a `/` filter. **Title wrapping (v1.3.5)** is optional for the
+article list and the article pane. **Miniflux (v1.3.3)** works better as a
+Google Reader source.
+
+### Earlier
 
 **All Unread, and folders that open.** A new **All Unread** row sits under ★ Saved and lists every
 unread article across your local feeds, newest first, with the total as its badge. Selecting a
@@ -46,8 +75,6 @@ available on Windows yet, so download new releases by hand. See [Installation](#
 **Fixed: read articles in local feeds.** The `u` toggle and `display.default_unread_only` could
 never show read articles for local feeds, so a fully read feed looked empty (#11). They do now, and
 `u` works while the feed list has focus.
-
-### Earlier
 
 **Feeds refresh on their own.** Every 30 minutes by default — **Settings → Feeds
 → Refresh every (minutes)**, or `feed.refresh_interval_minutes`; `0` turns it off
@@ -113,6 +140,9 @@ Enter to restart, Esc to restart later.
 - Optional actionable links in content pane (Settings → Display)
 - **Optional article images in the content pane** (Kitty graphics; Settings → Display; off by default) — text wraps beside the image, `i` toggles per article, clean text-only fallback everywhere else
 - AI summaries with copy and save-to-Markdown actions
+- AI group summaries of All Unread, a folder or a feed, with links to the source articles and optional interests
+- [Plugins](#plugins): external programs that add views and tools, installed after a permission review
+- Optional title wrapping in the article list and article pane (Settings → Display; off by default)
 - 51 built-in themes (Catppuccin, Tokyo Night, GitHub, Kanagawa, Nightfox, Ayu and more) in a grouped,
   searchable picker (`T`, then `/` to filter), including customizable VT52 and VT100 palettes, plus
   `match-omarchy` which follows your current [Omarchy](https://omarchy.org)
@@ -203,16 +233,6 @@ cd tide
 go build -o tide .
 ```
 
-## Included plugins
-
-This repository includes **Daily Briefing**, **GitHub Watcher**, **Story Threads**, and **Markdown Export**. During development, start Tide with:
-
-```sh
-go run .
-```
-
-Source-checkout startup rebuilds the included plugins and upgrades repository plugins you previously installed to match the working tree. Press **Shift+P → a → Included with Tide** to choose one the first time. Plugins you never installed and external packages retain the normal review flow. See the [included plugins](examples/README.md) and [Plugin Manager guide](docs/plugins/manager.md).
-
 ## Usage
 
 ```bash
@@ -235,9 +255,11 @@ Tide also runs without opening the reader:
 | `tide --refresh` | Refresh every local feed, print `refreshed N feeds, M new, K failed`, exit |
 | `tide --unread-count` | Print the number of unread articles |
 | `tide --bar` | Print unread status as status-bar JSON (below) |
+| `tide --safe-mode` | Open the reader without starting installed plugins |
+| `tide --version` | Print the version |
 | `tide --help` | List the flags |
 
-These cover local feeds only — not a Google Reader / FreshRSS source — and are
+`--refresh`, `--unread-count` and `--bar` cover local feeds only — not a Google Reader / FreshRSS source — and are
 safe to run while the reader is open: SQLite waits for the reader's writes
 rather than failing.
 
@@ -319,7 +341,7 @@ Saved Google Reader credentials are stored in `~/.config/rss/config.toml` under 
 
 Open settings with `S`.
 
-The settings overlay uses a category list on the left and a focused detail pane on the right. Current categories are `DISPLAY`, `FEEDS`, `UPDATES`, `CHANGELOG`, `AI`, and `ABOUT`. Only the selected category is capitalised, and the `▌` marker shows whether the list or the detail pane has focus.
+The settings overlay uses a category list on the left and a focused detail pane on the right. Current categories are `DISPLAY`, `FEEDS`, `PLUGINS`, `UPDATES`, `CHANGELOG`, `AI`, and `ABOUT`. Only the selected category is capitalised, and the `▌` marker shows whether the list or the detail pane has focus.
 
 | Key | Action |
 |-----|--------|
@@ -338,6 +360,7 @@ Display options, grouped as **Appearance**, **Panes**, **Reading** and **Behavio
 - Toggle the **modal drop shadow** behind dialogs (`display.shadow`, on by default; never drawn on VT52)
 - Toggle a **transparent background** (`display.transparent`, off by default): every theme paints a solid background even when your terminal has background opacity set; turn this on to let that opacity show through the theme background, while selected rows and dialogs stay solid
 - Switch between relative and absolute dates
+- Wrap long titles in the article list and in the article pane, independently (`display.wrap_list_titles`, `display.wrap_article_title`; both off by default)
 - Toggle mark-read-on-open
 - Toggle mark-read-on-focus
 - Toggle the content focus line
@@ -371,6 +394,9 @@ Feed options, grouped as **Omarchy bar**, **Refresh**, **Library** and **Filteri
   everything is visible next to the setting that changes it
 - Set the maximum feed body size accepted during parsing
 
+Plugins:
+- Add, configure, update and remove [plugins](#plugins); `P` opens this section directly
+
 Changelog:
 - Read these release notes inside the app: `↑`/`↓` or `j`/`k` scroll, `Space` pages down,
   `Home`/`End` jump to the top or bottom, `Esc` goes back. The notes are bundled with the
@@ -394,10 +420,16 @@ AI summary options:
 - Test the configured provider connection
 - Save path for exported Markdown summaries
 - Optionally mark an article read after summarizing it
+- **Interests:** up to eight topics that guide group summaries, optional learning
+  from your reading, and a control to forget what Tide learned (see
+  [Interests](#interests))
 
 About:
-- Open the Tide repository and issues page from inside Settings
-- Includes a small signed note and project tagline
+- An animated night sky with the project tagline and version
+- **Buy me a coffee** opens [GitHub Sponsors](https://github.com/sponsors/allisonhere);
+  **Repository** and **Issues** open those pages
+- Press `Enter` on the heart for a surprise
+- Plain-text themes (VT52) show a simpler version with the same links
 
 Settings are saved to `~/.config/rss/config.toml`.
 
@@ -437,7 +469,9 @@ lifecycle (detection result, fetch outcome, and every placement).
 
 ## AI Summaries
 
-Tide can summarize the currently selected article when focus is in the `Articles` or `Content` pane.
+Tide can summarize single articles and [groups of articles](#group-summaries). Both need a provider set in **Settings → AI**.
+
+For a single article, put focus in the `Articles` or `Content` pane.
 
 - Press `s` to open an AI summary for the selected article
 - Press `c` in the summary dialog to copy the summary
@@ -462,6 +496,23 @@ With AI configured, Tide can also summarize many articles at once, as a few them
 - Press `Esc` on that row to cancel. Any earlier saved summary is kept
 - Each coverage of each feed or folder is cached separately
 - `Saved` has no group summary, and Google Reader feeds are not included because their articles are not stored locally
+
+#### Interests
+
+**Settings → AI → Interests** takes up to eight topics, one per field
+(`ai.focus_topics`). Group summaries give matching stories more emphasis. Save
+Settings to apply a change.
+
+**Also learn from my reading** (`ai.learning_enabled`, off by default) lets
+Tide add topics of its own:
+
+- While it is on, Tide records the articles you star or open in the browser
+- When you generate a group summary, Tide may first ask your AI provider to
+  infer topics from the last 90 days of that activity. It sends article titles,
+  categories, and whether each was starred or opened, for at most 100 articles
+- It needs at least five such articles, and runs again only when there is new
+  activity, at most once every three days
+- **Forget what Tide learned** clears the learned topics and recorded activity
 
 ### Article summaries
 
@@ -504,6 +555,8 @@ show_pane_borders = true
 pane_corners = "square"   # or "round"
 shadow = true             # drop shadow behind dialogs
 transparent = false       # true lets the terminal's background opacity show through
+wrap_list_titles = false
+wrap_article_title = false
 date_format = "relative"
 mark_read_on_open = true
 mark_read_on_focus = false
@@ -534,6 +587,11 @@ ollama_url = "http://localhost:11434"
 ollama_model = "llama3.2"
 save_path = "~/"
 mark_read_on_summarize = false
+focus_topics = []         # e.g. ["Linux", "privacy"]
+learning_enabled = false  # also learn interests from starred and opened articles
+
+[plugins]
+registry_url = ""         # optional plugin catalog from a publisher
 
 [source]
 greader_url = ""
@@ -545,6 +603,33 @@ Feed fetch limits:
 - `feed.max_body_mib` controls the maximum feed response size accepted for parsing
 - Default is `10`
 - If a feed exceeds this limit, Tide returns a clear “feed is too large to parse” error instead of a misleading XML syntax error
+
+## Plugins
+
+Plugins are separate programs that add views and tools to Tide. Press `P`, or
+open **Settings → Plugins**. Press `a` to add one from a folder or ZIP file,
+a GitHub release, or a plugin catalog. Tide shows the access it asks for and
+installs it only after you press `y`.
+
+Plugins run with your user account. Tide's permissions limit what it does on a
+plugin's behalf; they are not an operating system sandbox, so install only
+plugins you trust. If a plugin breaks startup, run `tide --safe-mode`.
+
+This repository includes **Daily Briefing**, **GitHub Watcher**, **Story
+Threads** and **Markdown Export**. Run Tide from a source checkout:
+
+```sh
+go run .
+```
+
+Startup rebuilds the included plugins and upgrades the ones you previously
+installed to match the working tree. Choose one the first time with
+**`P` → `a` → Included with Tide**. Plugins you never installed and external
+packages keep the normal review.
+
+- [Plugin Manager guide](docs/plugins/manager.md) and [troubleshooting](docs/plugins/troubleshooting.md)
+- [Included plugins](examples/README.md)
+- Writing your own: [tutorial](docs/plugins/tutorial.md), [manifest](docs/plugins/manifest.md), [protocol](docs/plugins/protocol.md)
 
 ## Self Updates
 
@@ -732,6 +817,7 @@ for the same feed.
 | Key | Action |
 |-----|--------|
 | `T` | Theme picker |
+| `P` | Plugin manager |
 | `S` | Settings |
 | `/` | Search stored local articles across all feeds |
 | `?` | Help |

@@ -48,6 +48,6 @@ Tide discards stderr for processes declaring `secrets.read` to keep accidental c
 
 `credential_namespaces` declares up to sixteen unique namespaces using the same identifier syntax as setting keys. Combined with the `credentials.request` and `credentials.read` grants, this supports multiple named private connections without placing URLs or tokens in ordinary plugin storage. The host-owned masked prompt returns a reference. See [asynchronous capabilities](protocol.md#generated-reader-sources-and-asynchronous-capabilities).
 
-Plugins with an interactive settings surface declare the `settings.view` capability. Tide then routes **Plugins → select plugin → s** to that plugin's settings screen inside the standard centered plugin modal. Configuration fields remain useful for simple plugins and for defaults; a plugin with `settings.view` exposes those host-managed fields under **More → New briefing defaults**.
+Plugins with an interactive settings surface declare the `settings.view` capability. Tide then routes **Plugins → select plugin → s** to that plugin's settings screen inside the Plugins section of Settings. Configuration fields remain useful for simple plugins and for defaults; a plugin with `settings.view` exposes those host-managed fields under **More → New briefing defaults**.
 
 Additional recognized grants are `publications.write`, `credentials.request`, `credentials.read`, `ai.generate`, and `view.invalidate`. These capabilities are reusable across plugins; weather, calendar, traffic, and briefing composition remain plugin implementation details.

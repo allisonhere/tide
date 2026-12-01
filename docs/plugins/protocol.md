@@ -6,7 +6,7 @@ Tide starts a declared executable and sends `tide/initialize` with `{"api":"1.0.
 
 ## Plugin views
 
-Tide calls `view/render` with `{"width":W,"height":H,"theme":"theme-name"}`. Plugin views are presented inside Tide's centered modal workspace. The response is either:
+Tide calls `view/render` with `{"width":W,"height":H,"theme":"theme-name"}`. Plugin views are presented inside the Plugins section of Tide's Settings panel. The response is either:
 
 ```json
 {"mode":"declarative","document":{"version":1,"root":{"type":"column","children":[{"type":"heading","text":"Hello"},{"type":"button","id":"open","text":"Open"}]}}}

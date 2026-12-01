@@ -95,6 +95,8 @@ func renderHelp(width int, styles Styles, keys KeyMap) string {
 		{
 			name: "Settings",
 			entries: []entry{
+				{"P", "plugin manager (S → Plugins)"},
+				{"S → AI", "interests: topics that guide group summaries, with optional learning"},
 				{"S → Display", "pane header bars: titles above panes; off moves them to the status bar"},
 				{"S → Display", "pane borders: frame each pane; off uses dividers, giving back two rows"},
 				{"S → Display", "pane corners: square or round frames"},
