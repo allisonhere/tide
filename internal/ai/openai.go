@@ -23,7 +23,7 @@ func (o *openAI) Generate(ctx context.Context, prompt string) (string, error) {
 		"messages": []map[string]string{
 			{"role": "user", "content": prompt},
 		},
-		"max_tokens": 300,
+		"max_tokens": outputTokens(ctx),
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,

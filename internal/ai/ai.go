@@ -46,6 +46,27 @@ func New(cfg config.AIConfig) (Summarizer, error) {
 	}
 }
 
+// Reply limits in tokens. Group replies need room for three full themes and
+// their JSON.
+const (
+	defaultOutputTokens = 300
+	groupOutputTokens   = 1000
+)
+
+type outputTokensKey struct{}
+
+func withOutputTokens(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, outputTokensKey{}, limit)
+}
+
+// outputTokens is the reply limit a provider should request for ctx.
+func outputTokens(ctx context.Context) int {
+	if limit, ok := ctx.Value(outputTokensKey{}).(int); ok {
+		return limit
+	}
+	return defaultOutputTokens
+}
+
 const summaryPrompt = "Summarize this article in 3-5 sentences. Be concise and factual. Return only the summary, no preamble.\n\nTitle: %s\n\n%s"
 
 func truncateContent(s string, n int) string {

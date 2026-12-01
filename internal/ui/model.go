@@ -266,7 +266,10 @@ type Model struct {
 	previewManualUpdateUI bool
 
 	// AI summary overlay
-	summarizer        ai.Summarizer // nil when not configured
+	summarizer ai.Summarizer // nil when not configured
+	// summaryCoverages holds chosen group summary coverages; shared with the
+	// feed manager, so writes show in both.
+	summaryCoverages  map[db.SummaryScope]string
 	summaryArticle    db.Article
 	summaryGenerating bool
 	summaryErr        string
@@ -299,6 +302,13 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 	sp.Style = lipgloss.NewStyle()
 
 	summarizer, _ := ai.New(cfg.AI)
+	coverages := map[db.SummaryScope]string{}
+	if database != nil {
+		// On failure every scope falls back to its default coverage.
+		if stored, err := database.GroupCoverages(); err == nil {
+			coverages = stored
+		}
+	}
 
 	m := Model{
 		db:                    database,
@@ -322,6 +332,7 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 		firstLoad:             true,
 		keys:                  DefaultKeys,
 		summarizer:            summarizer,
+		summaryCoverages:      coverages,
 		showUnreadOnly:        cfg.Display.DefaultUnreadOnly,
 		contentLinkIdx:        -1,
 		contentSearchInput:    csi,
@@ -371,15 +382,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if mm.group.active && mm.group.key != mm.groupKey() {
 		key := mm.groupKey()
-		if key.id == mm.group.key.id {
+		if key.scope == mm.group.key.scope {
 			mm.group.key = key
+			mm.group.confirming, mm.group.autoGenerate = false, false
 			mm.group.cached = nil
 			mm.group.source, mm.group.offset = 0, 0
 			mm.group.err = ""
 			cmd = tea.Batch(cmd, mm.loadGroup())
 		} else {
 			mm.group.active = false
-			if id, ok := mm.selectedFolderID(); ok && id == mm.group.key.id && len(mm.filteredArticles) > 0 {
+			if mm.summaryScope() == mm.group.key.scope && len(mm.filteredArticles) > 0 {
 				mm.setViewportArticle(mm.filteredArticles[mm.articleCursor])
 			}
 		}
@@ -1403,7 +1415,10 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case keyMatches(msg, m.keys.Summary):
-		if m.focused != paneFeeds && len(m.filteredArticles) > 0 {
+		if m.focused == paneFeeds {
+			return m.summarizeSelection()
+		}
+		if len(m.filteredArticles) > 0 {
 			return m.openSummary()
 		}
 		return m, nil
@@ -1505,7 +1520,7 @@ func (m Model) focusPane(next pane) (tea.Model, tea.Cmd) {
 			m.setViewportArticle(m.filteredArticles[m.articleCursor])
 		}
 	}
-	if next == paneArticles && fromFeeds && m.groupKey().id != 0 {
+	if next == paneArticles && fromFeeds && m.groupKey().available() {
 		return m.selectGroup()
 	}
 	if m.groupSelected() {
@@ -1556,7 +1571,7 @@ func (m Model) handleUp() (tea.Model, tea.Cmd) {
 			return m.loadSidebarSelection()
 		}
 	case paneArticles:
-		if m.articleCursor == 0 && m.groupKey().id != 0 {
+		if m.articleCursor == 0 && m.groupKey().available() {
 			return m.selectGroup()
 		}
 		if m.articleCursor > 0 {
@@ -2067,7 +2082,7 @@ func (m Model) renderArticlesPane() string {
 	articleUnread, articleRead, articleSelected, headerActive, borderColor, borderFocus := m.articleRowStyles()
 
 	rows := []string{}
-	if m.groupKey().id != 0 {
+	if m.groupKey().available() {
 		prefix, style := "  ", articleRead
 		if m.groupSelected() {
 			prefix, style = m.articleRowCursorPrefix(), articleSelected
@@ -2940,6 +2955,10 @@ func (m Model) renderStatusBar() string {
 		parts = append(parts, m.styles.StatusSpinner.Render(
 			m.spinner.View()+" refreshing..."),
 		)
+	}
+
+	if summarizing := m.groupStatusPart(); summarizing != "" {
+		parts = append(parts, m.styles.StatusSpinner.Render(m.spinner.View()+" "+summarizing))
 	}
 
 	parts = append(parts, m.statusBarContextHintStrip())
@@ -3834,7 +3853,7 @@ func (m *Model) maybeCheckForUpdatesCmd(manual bool) tea.Cmd {
 // spinnerVisible reports whether any view is currently rendering the spinner;
 // the TickMsg handler stops the tick loop whenever this is false. -allie
 func (m Model) spinnerVisible() bool {
-	return len(m.refreshing) > 0 || m.summaryGenerating || m.updateState == updateStateChecking
+	return len(m.refreshing) > 0 || m.summaryGenerating || len(m.group.busy) > 0 || m.updateState == updateStateChecking
 }
 
 func (m *Model) checkForUpdatesCmd(manual bool) tea.Cmd {
@@ -4337,6 +4356,7 @@ func buildSidebarRows(feeds []db.Feed, folders []db.Folder, collapsedFolders map
 func (m Model) newFeedManager() FeedManager {
 	fm := NewFeedManagerWithSource(m.db, m.cfg.Source)
 	fm.summaryAvailable = m.summarizer != nil
+	fm.summaryCoverages = m.summaryCoverages
 	fm.muteKeywords = m.cfg.Feed.MuteKeywords
 	fm.setData(m.feeds, m.folders)
 	if feed := m.selectedFeed(); feed != nil {

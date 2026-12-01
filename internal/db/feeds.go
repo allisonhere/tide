@@ -23,12 +23,10 @@ type Feed struct {
 }
 
 type Folder struct {
-	SummaryEnabled  bool
-	SummaryCoverage string
-	ID              int64
-	Name            string
-	Position        int
-	Color           string
+	ID       int64
+	Name     string
+	Position int
+	Color    string
 }
 
 func (db *DB) ListFeeds() ([]Feed, error) {
@@ -137,8 +135,8 @@ func (db *DB) DeleteFeed(id int64) error {
 
 func (db *DB) ListFolders() ([]Folder, error) {
 	rows, err := db.Query(`
-		SELECT id, name, position, color, COALESCE(enabled,0), COALESCE(coverage,'all')
-		FROM folders LEFT JOIN folder_summary_settings ON folder_id=id
+		SELECT id, name, position, color
+		FROM folders
 		ORDER BY position, name COLLATE NOCASE
 	`)
 	if err != nil {
@@ -149,7 +147,7 @@ func (db *DB) ListFolders() ([]Folder, error) {
 	var folders []Folder
 	for rows.Next() {
 		var f Folder
-		if err := rows.Scan(&f.ID, &f.Name, &f.Position, &f.Color, &f.SummaryEnabled, &f.SummaryCoverage); err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.Position, &f.Color); err != nil {
 			return nil, err
 		}
 		folders = append(folders, f)

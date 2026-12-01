@@ -444,6 +444,27 @@ Tide can summarize the currently selected article when focus is in the `Articles
 - Press `M` in the summary dialog to save it as `.md`
 - If AI is not configured, Tide shows a prompt to open Settings with `S`
 
+### Group summaries
+
+With AI configured, Tide can also summarize many articles at once, as a few themes with links to the source articles.
+
+| Selected row | Summary covers | Default coverage |
+|---|---|---|
+| All Unread | Every local article | Past seven days |
+| Folder | All feeds in that folder | All articles |
+| Feed | That feed only | All articles |
+
+- Press `s` in the `Feeds` pane to open the selected row's summary. It is generated if there is none or it is out of date
+- The pinned `Group summary` row at the top of the article list opens it too; press `s` there to refresh
+- Press `Shift+C` on that row to cycle coverage: all articles, past seven days, unread only. Press `Esc` to go back to the coverage you started on. The coverage name describes which articles are included, so "All articles" on the All Unread row includes read ones
+- Above 60 articles, Tide shows the estimated number of AI calls and waits for a second `s`
+- While it runs, the content pane shows the stage, calls completed, elapsed time and, after a few calls, time left. Elsewhere the status bar shows the percentage
+- Press `Esc` on that row to cancel. Any earlier saved summary is kept
+- Each coverage of each feed or folder is cached separately
+- `Saved` has no group summary, and Google Reader feeds are not included because their articles are not stored locally
+
+### Article summaries
+
 Supported providers and current built-in models:
 - OpenAI
   Uses `gpt-4o-mini`
@@ -676,6 +697,9 @@ When `Display → Actionable article links` is enabled, the content pane renders
 | Key | Action |
 |-----|--------|
 | `s` | AI summary for selected article when focus is in Articles or Content |
+| `s` | In Feeds, or on the Group summary row: summarize the selected group |
+| `Shift+C` | On the Group summary row or in the feed manager: change coverage |
+| `Esc` | On the Group summary row: undo a coverage change, or cancel a running summary |
 | `c` | Copy summary in summary dialog |
 | `M` | Save summary as `.md` in summary dialog |
 

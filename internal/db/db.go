@@ -70,7 +70,7 @@ func (db *DB) init() error {
 
 // latestSchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. Bump it whenever a new migration block is added below.
-const latestSchemaVersion = 17
+const latestSchemaVersion = 18
 
 // migrateSchema applies incremental ALTER TABLE migrations tracked by
 // PRAGMA user_version so they are applied exactly once.
@@ -316,6 +316,38 @@ func (db *DB) migrateSchema() error {
 		for _, stmt := range []string{
 			`CREATE TABLE IF NOT EXISTS interest_learning(id INTEGER PRIMARY KEY CHECK(id=1),ran_at INTEGER NOT NULL)`,
 			`PRAGMA user_version=17`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
+	if version < 18 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		// The folder-only tables are copied, not dropped, so an older build
+		// can still open this database.
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS group_summary_settings (scope TEXT NOT NULL, target_id INTEGER NOT NULL, coverage TEXT NOT NULL, PRIMARY KEY(scope,target_id))`,
+			`CREATE TABLE IF NOT EXISTS group_summaries (scope TEXT NOT NULL, target_id INTEGER NOT NULL, coverage TEXT NOT NULL, body TEXT NOT NULL, source_ids TEXT NOT NULL, fingerprint TEXT NOT NULL, article_count INTEGER NOT NULL, generated_at INTEGER NOT NULL, PRIMARY KEY(scope,target_id,coverage))`,
+			`INSERT OR IGNORE INTO group_summary_settings(scope,target_id,coverage) SELECT 'folder',folder_id,coverage FROM folder_summary_settings`,
+			`INSERT OR IGNORE INTO group_summaries(scope,target_id,coverage,body,source_ids,fingerprint,article_count,generated_at) SELECT 'folder',folder_id,coverage,body,source_ids,fingerprint,article_count,generated_at FROM folder_summaries`,
+			`CREATE TRIGGER IF NOT EXISTS folders_group_summaries_delete AFTER DELETE ON folders BEGIN
+				DELETE FROM group_summary_settings WHERE scope='folder' AND target_id=old.id;
+				DELETE FROM group_summaries WHERE scope='folder' AND target_id=old.id;
+			END`,
+			`CREATE TRIGGER IF NOT EXISTS feeds_group_summaries_delete AFTER DELETE ON feeds BEGIN
+				DELETE FROM group_summary_settings WHERE scope='feed' AND target_id=old.id;
+				DELETE FROM group_summaries WHERE scope='feed' AND target_id=old.id;
+			END`,
+			`PRAGMA user_version=18`,
 		} {
 			if _, err := tx.Exec(stmt); err != nil {
 				return err

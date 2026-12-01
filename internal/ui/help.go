@@ -82,8 +82,7 @@ func renderHelp(width int, styles Styles, keys KeyMap) string {
 			entries: []entry{
 				{keys.Add.Help().Key, "add feed or GReader source"},
 				{keys.AddFolder.Help().Key, "add folder"},
-				{"Shift+S", "toggle group summary for the selected folder (AI configured)"},
-				{"Shift+C", "change coverage for an enabled group summary"},
+				{"Shift+C", "change summary coverage for the selected feed or folder (AI configured)"},
 				{keys.Enter.Help().Key, "browse remote feed / edit local feed / enter form"},
 				{keys.Left.Help().Key, "from field start, back to left list"},
 				{keys.Edit.Help().Key, "edit local feed or GReader settings"},
@@ -125,9 +124,13 @@ func renderHelp(width int, styles Styles, keys KeyMap) string {
 			},
 		},
 		{
-			name: "Summary Overlay",
+			name: "AI Summaries",
 			entries: []entry{
-				{keys.Summary.Help().Key, "AI summary from articles or content"},
+				{keys.Summary.Help().Key, "AI summary of the article, from articles or content"},
+				{keys.Summary.Help().Key, "in feeds: summarize everything (All Unread), a folder, or a feed"},
+				{keys.Summary.Help().Key, "on the Group summary row: generate or refresh"},
+				{"Shift+C", "on the Group summary row: change coverage"},
+				{keys.Back.Help().Key, "on the Group summary row: undo a coverage change, or cancel a running summary"},
 				{keys.CopyText.Help().Key, "copy summary"},
 				{keys.SaveMD.Help().Key, "save summary as .md"},
 			},

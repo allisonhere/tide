@@ -25,7 +25,7 @@ func (o *ollama) Generate(ctx context.Context, prompt string) (string, error) {
 		"model":   o.model,
 		"prompt":  prompt,
 		"stream":  false,
-		"options": map[string]int{"num_predict": 300},
+		"options": map[string]int{"num_predict": outputTokens(ctx)},
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,

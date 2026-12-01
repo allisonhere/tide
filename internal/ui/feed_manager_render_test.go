@@ -1171,39 +1171,24 @@ func TestFeedManagerFolderSummaryControls(t *testing.T) {
 		return next
 	}
 	off := open("")
-	if strings.Contains(view(off), "Group summary") {
+	if strings.Contains(view(off), "Summary coverage") {
 		t.Fatal("summary visible without AI")
 	}
-	off = key(off, 'S')
-	if !strings.Contains(off.statusMsg, "Configure AI") {
-		t.Fatal(off.statusMsg)
-	}
+	key(off, 'C')
 	fm := open("ollama")
-	if !strings.Contains(strings.ToLower(view(fm)), "enable summary") {
+	if !strings.Contains(strings.ToLower(view(fm)), "shift+c") {
 		t.Fatal(view(fm))
 	}
-	if !strings.Contains(view(fm), "Group summary: Off") {
-		t.Fatal(view(fm))
-	}
-	fm = key(fm, 'S')
-	if !strings.Contains(strings.ToLower(view(fm)), "disable summary") || !strings.Contains(strings.ToLower(view(fm)), "shift+c") {
-		t.Fatal(view(fm))
-	}
-	for _, label := range []string{"Entire folder", "Past seven days", "Unread only", "Entire folder"} {
-		if !strings.Contains(view(fm), label) {
+	for _, label := range []string{"All articles", "Past seven days", "Unread only", "All articles"} {
+		if !strings.Contains(view(fm), "Summary coverage: "+label) {
 			t.Fatalf("missing %s in %s", label, view(fm))
 		}
 		fm = key(fm, 'C')
 	}
 	off = open("")
 	key(off, 'C')
-	key(off, 'S')
 	fm = open("ollama")
 	if !strings.Contains(view(fm), "Past seven days") {
-		t.Fatal("disabled AI changed saved settings")
-	}
-	fm = key(fm, 'S')
-	if !strings.Contains(view(fm), "Group summary: Off") {
-		t.Fatal(view(fm))
+		t.Fatal("coverage not persisted, or changed without AI")
 	}
 }

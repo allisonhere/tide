@@ -22,7 +22,7 @@ func (g *gemini) Generate(ctx context.Context, prompt string) (string, error) {
 		"contents": []map[string]any{
 			{"parts": []map[string]string{{"text": prompt}}},
 		},
-		"generationConfig": map[string]int{"maxOutputTokens": 300},
+		"generationConfig": map[string]int{"maxOutputTokens": outputTokens(ctx)},
 	})
 
 	url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + g.key
