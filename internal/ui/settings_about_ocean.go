@@ -16,8 +16,7 @@ import (
 // rolls in along the bottom with foam on the crests. The scene is drawn into
 // a cell canvas and emitted as same-style runs, so a frame stays small. The
 // heart easter egg turns the wordmark and stars pride colors and spells out
-// LOVE IS LOVE. Plain (VT52) themes keep the original About screen, which
-// is also what the hidden -splash flag shows.
+// LOVE IS LOVE. Plain (VT52) themes keep the original About screen.
 //
 // The wave layering follows the technique in tideftp's about screen: summed
 // sines per column give each layer a water height in rows, and block glyphs

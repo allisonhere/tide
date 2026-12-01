@@ -79,7 +79,6 @@ const (
 	overlayContentSearch
 	overlaySummary
 	overlayPlugins
-	overlaySplash // the original About screen, opened by -splash
 )
 
 type updateState int
@@ -266,8 +265,6 @@ type Model struct {
 	// Dev-only: launch with Settings > Updates showing the manual-install preview; avoids persisting demo update state.
 	previewManualUpdateUI bool
 
-	splash Settings // draws and tracks focus for overlaySplash
-
 	// AI summary overlay
 	summarizer ai.Summarizer // nil when not configured
 	// summaryCoverages holds chosen group summary coverages; shared with the
@@ -368,9 +365,6 @@ func (m Model) Init() tea.Cmd {
 	// The heartbeat runs whether or not the background refresh is on, so
 	// switching it on in Settings takes effect without a restart.
 	cmds = append(cmds, autoRefreshTickCmd())
-	if m.overlay == overlaySplash {
-		cmds = append(cmds, splashTickCmd())
-	}
 	return tea.Batch(cmds...)
 }
 
@@ -409,8 +403,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Update handles async results before key routing so completed commands cannot be swallowed by modal focus. -allie
 	switch msg := msg.(type) {
-	case splashTickMsg:
-		return m.handleSplashTick()
 	case groupLoadedMsg:
 		return m.finishGroupLoad(msg)
 	case groupGeneratedMsg:
@@ -1648,9 +1640,6 @@ func (m Model) loadSidebarSelection() (tea.Model, tea.Cmd) {
 
 func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.overlay {
-	case overlaySplash:
-		return m.handleSplashKey(msg)
-
 	case overlayQuitConfirm:
 		switch {
 		case keyMatches(msg, m.keys.Yes), keyMatches(msg, m.keys.Confirm):
@@ -3026,8 +3015,6 @@ func (m Model) renderOverlay(base string) string {
 	switch m.overlay {
 	case overlayPlugins:
 		box = m.renderPluginManagementModal()
-	case overlaySplash:
-		box = m.renderSplash()
 	case overlayQuitConfirm:
 		quitW := 40
 		qt := m.styles.Theme

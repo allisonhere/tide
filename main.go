@@ -47,7 +47,6 @@ func main() {
 func run() (code int, restartExec string) {
 	previewManualUpdate := false
 	safeMode := false
-	splash := false
 	for _, a := range os.Args[1:] {
 		switch strings.TrimSpace(a) {
 		case "--version", "-version", "-v":
@@ -57,8 +56,6 @@ func run() (code int, restartExec string) {
 			previewManualUpdate = true
 		case "--safe-mode":
 			safeMode = true
-		case "-splash", "--splash":
-			splash = true // hidden: deliberately absent from --help
 		}
 	}
 	if code, handled := runCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
@@ -113,10 +110,6 @@ func run() (code int, restartExec string) {
 	model := ui.NewModel(database, cfg, resolvedVersion(), previewManualUpdate)
 	if pluginRootErr == nil {
 		model.SetPluginRuntime(pluginSupervisor, plugins.Installer{Root: pluginRoot, Store: database, TideVersion: version})
-	}
-
-	if splash {
-		model.ShowSplash()
 	}
 
 	// Article images: detect terminal graphics support once, before Bubble Tea
