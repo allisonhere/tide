@@ -831,7 +831,7 @@ func (p *briefing) finishDashboard(generation uint64, report dashboardReport, up
 		if report.EditionID > 0 && s.Config.Pending[report.ProfileID] == report.EditionKey {
 			delete(s.Config.Pending, report.ProfileID)
 			config := s.Config
-			go p.saveShowcaseConfig(context.Background(), config)
+			go func() { _ = p.saveShowcaseConfig(context.Background(), config) }()
 		}
 	}
 	visible := s.Visible

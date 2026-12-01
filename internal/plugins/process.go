@@ -165,11 +165,11 @@ func StartWithHandler(ctx context.Context, dir string, m Manifest, timeout time.
 		API string `json:"api"`
 	}
 	if err := p.Call(initCtx, "tide/initialize", map[string]any{"api": APIVersion, "plugin_id": m.ID}, &reply); err != nil {
-		p.Close()
+		_ = p.Close()
 		return nil, fmt.Errorf("initialize %s: %w", m.ID, err)
 	}
 	if reply.API != "1" && reply.API != APIVersion {
-		p.Close()
+		_ = p.Close()
 		return nil, fmt.Errorf("incompatible plugin API %q", reply.API)
 	}
 	return p, nil

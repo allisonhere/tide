@@ -78,8 +78,9 @@ Latest release: v1.3.6. The work under **Unreleased on main** is merged and push
   installing a second copy under `~/.local/bin`.
 
 ## Known issues / next up
-- Cut the next release. `./deploy.sh` promotes the changelog's **Unreleased** section; the
-  `./release.sh` TUI (`cmd/release`) does not, so with it move the entries to a heading by hand
+- Cut the next release. `deploy.conf` sets `RELEASE_NOTES="generated"`, so neither `./deploy.sh`
+  nor `./release.sh` rolls the changelog heading: move entries from **Unreleased** to a version
+  heading by hand
 - Merged views (All Unread, folders) and mute keywords cover local feeds only. Google Reader /
   FreshRSS feeds are fetched live per feed and never stored, so they appear only under their own
   rows

@@ -48,8 +48,8 @@ func (i Installer) InstallArtifact(ctx context.Context, artifact Artifact, id, v
 	if err != nil {
 		return db.PluginInstallation{}, err
 	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
+	defer func() { _ = os.Remove(temp.Name()) }()
+	defer func() { _ = temp.Close() }()
 	n, err := io.Copy(temp, io.LimitReader(resp.Body, 100<<20+1))
 	if err != nil {
 		return db.PluginInstallation{}, err
@@ -84,7 +84,7 @@ func (i Installer) InstallArchiveFile(archivePath, expectedSHA, id, version stri
 	if err != nil {
 		return db.PluginInstallation{}, err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 	if err := extractZIP(archivePath, stage); err != nil {
 		return db.PluginInstallation{}, err
 	}
@@ -120,7 +120,7 @@ func InspectArchiveFile(archivePath string) (Manifest, string, error) {
 	if err != nil {
 		return zero, "", err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 	if err := extractZIP(archivePath, stage); err != nil {
 		return zero, "", err
 	}
@@ -135,7 +135,7 @@ func extractZIP(archivePath, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	if len(r.File) > 1000 {
 		return errors.New("archive has too many entries")
 	}

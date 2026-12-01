@@ -45,7 +45,7 @@ func (d *dataProviders) fetch(ctx context.Context, method, endpoint string, body
 }
 func (d *dataProviders) fetchHeaders(ctx context.Context, method, endpoint string, body io.Reader, headers map[string]string) ([]byte, error) {
 	u, err := url.Parse(endpoint)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !(d.allowHTTP && u.Scheme == "http")) {
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && (!d.allowHTTP || u.Scheme != "http")) {
 		return nil, errors.New("A valid HTTPS connection is required")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)

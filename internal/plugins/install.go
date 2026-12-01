@@ -78,7 +78,7 @@ func (i Installer) InstallDirectory(source string, approval Approval) (db.Plugin
 	if err != nil {
 		return zero, err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 	if err := copyPackage(source, stage); err != nil {
 		return zero, err
 	}
@@ -137,7 +137,7 @@ func (i Installer) RefreshDevelopmentDirectory(source string, current db.PluginI
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 	if err := copyPackage(source, stage); err != nil {
 		return err
 	}

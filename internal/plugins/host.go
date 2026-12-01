@@ -202,7 +202,7 @@ func (h Host) Handler(ctx context.Context, method string, raw json.RawMessage) (
 		if err := cmd.Start(); err != nil {
 			return nil, hostError(err)
 		}
-		go cmd.Wait()
+		go func() { _ = cmd.Wait() }()
 		return nil, nil
 	case "host/export.roots":
 		paths, err := h.DB.ListPluginExportRoots(h.PluginID)

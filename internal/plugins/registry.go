@@ -139,8 +139,9 @@ func validVersionConstraint(constraint string) bool {
 }
 func compareVersions(a, b string) int {
 	var am, an, ap, bm, bn, bp int
-	fmt.Sscanf(a, "%d.%d.%d", &am, &an, &ap)
-	fmt.Sscanf(b, "%d.%d.%d", &bm, &bn, &bp)
+	// A part that does not parse stays zero.
+	_, _ = fmt.Sscanf(a, "%d.%d.%d", &am, &an, &ap)
+	_, _ = fmt.Sscanf(b, "%d.%d.%d", &bm, &bn, &bp)
 	for _, pair := range [][2]int{{am, bm}, {an, bn}, {ap, bp}} {
 		if pair[0] > pair[1] {
 			return 1

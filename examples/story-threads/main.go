@@ -158,7 +158,7 @@ func (p *threadsPlugin) event(key string) {
 	case "o":
 		if p.cursor < len(p.threads) && len(p.threads[p.cursor].Articles) > 0 {
 			a := p.threads[p.cursor].Articles[0]
-			go p.call("host/articles.open", map[string]int64{"id": a.ID}, nil)
+			go func() { _ = p.call("host/articles.open", map[string]int64{"id": a.ID}, nil) }()
 		}
 	case "h":
 		if p.cursor < len(p.threads) {

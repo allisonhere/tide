@@ -169,3 +169,18 @@ func TestWatcherLoadsHostSettingsAndStopsOnCredentialFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshIfDueWaitsForInterval(t *testing.T) {
+	w := newWatcher()
+	recent := time.Now().Add(-2 * time.Minute)
+	w.lastRefresh = recent
+	w.refreshIfDue()
+	if !w.lastRefresh.Equal(recent) {
+		t.Fatal("refreshed before the interval passed")
+	}
+	w.lastRefresh = time.Now().Add(-31 * time.Minute)
+	w.refreshIfDue()
+	if time.Since(w.lastRefresh) > time.Minute {
+		t.Fatal("did not refresh when due")
+	}
+}

@@ -99,7 +99,7 @@ func main() {
 		for {
 			select {
 			case <-ticker.C:
-				w.refresh()
+				w.refreshIfDue()
 			case <-ctx.Done():
 				return
 			}
@@ -192,7 +192,7 @@ func parseRepo(input string) (string, error) {
 	}
 	for _, part := range parts {
 		for _, r := range part {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' && r != '.' {
 				return "", errors.New("invalid repository name")
 			}
 		}
@@ -254,7 +254,7 @@ func (w *watcher) event(key string) {
 		}
 	case "o":
 		if selected := w.selected(); selected.URL != "" {
-			go w.call("host/browser.open", map[string]string{"url": selected.URL}, nil)
+			go func() { _ = w.call("host/browser.open", map[string]string{"url": selected.URL}, nil) }()
 		}
 	case "x":
 		if selected := w.selected(); selected.URL != "" {

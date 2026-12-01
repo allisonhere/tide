@@ -28,3 +28,9 @@ linters:
       - path: _test\.go
         linters:
           - errcheck
+      # The example plugins show these errors to the reader as written, so they
+      # are sentences.
+      - path: ^examples/
+        linters:
+          - staticcheck
+        text: "ST1005:"
