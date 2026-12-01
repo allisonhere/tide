@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
@@ -371,4 +372,39 @@ func (m Model) renderPluginManagementModal() string {
 		title = m.pluginName(m.pluginManager.items[m.pluginManager.cursor].ID)
 	}
 	return renderSoftPanelBox(inner, width, "tide", title, chrome)
+}
+
+// pluginPanelSize is the area the plugin manager draws in: the Settings detail
+// pane when hosted there, otherwise the standalone overlay.
+func (m Model) pluginPanelSize() (int, int) {
+	if m.overlay == overlaySettings {
+		return settingsDetailSize(min(m.width-4, settingsOverlayMaxW), min(m.height-4, 36))
+	}
+	return pluginManagementSize(m.width, m.height)
+}
+
+// closePluginManager leaves the manager: back to the Settings sections list
+// when hosted there, or closing the standalone overlay.
+func (m Model) closePluginManager() (tea.Model, tea.Cmd) {
+	cmd := m.pluginVisibilityCmd(false)
+	if m.overlay == overlaySettings {
+		m.settings.setFocusedPane(settingsPaneSidebar)
+		return m, cmd
+	}
+	m.overlay = overlayNone
+	return m, cmd
+}
+
+// renderEmbeddedPlugins draws the plugin manager inside the Settings pane.
+func (m Model) renderEmbeddedPlugins(width, height int) string {
+	chrome := newManagerChrome(width, m.styles.Theme, m.styles.PlainUI)
+	panel := m
+	panel.width = width
+	panel.height = height
+	panel.styles.Theme.Bg = chrome.baseBg
+	panel.styles.Theme.Fg = chrome.text
+	panel.styles.Theme.Dimmed = chrome.muted
+	panel.styles.Theme.BorderFocus = chrome.accent
+	panel.pluginManager.input.Width = max(1, width-8)
+	return clampView(panel.renderPluginManager(), width, height, chrome.baseBg)
 }

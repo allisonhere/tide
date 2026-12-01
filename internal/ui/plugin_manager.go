@@ -373,7 +373,7 @@ func (m Model) removePluginCmd(p db.PluginInstallation) tea.Cmd {
 func (m Model) renderPluginViewCmd(id string, seq int, event string) tea.Cmd {
 	supervisor := m.pluginSupervisor
 	database := m.db
-	panelWidth, panelHeight := pluginManagementSize(m.width, m.height)
+	panelWidth, panelHeight := m.pluginPanelSize()
 	width, height := max(1, panelWidth), max(1, panelHeight-2)
 	theme := m.styles.Theme.Name
 	articleID := m.contentArticleID
@@ -534,13 +534,12 @@ func (m Model) handlePluginManagerMsg(msg pluginManagerMsg) (tea.Model, tea.Cmd)
 func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	s := &m.pluginManager
 	if s.mode != "view" {
-		width, _ := pluginManagementSize(m.width, m.height)
+		width, _ := m.pluginPanelSize()
 		s.input.Width = max(1, width-8)
 	}
 	if s.busy {
 		if msg.String() == "esc" {
-			m.overlay = overlayNone
-			return m, m.pluginVisibilityCmd(false)
+			return m.closePluginManager()
 		}
 		return m, nil
 	}
@@ -887,7 +886,7 @@ func (m Model) handlePluginManagerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "esc", "P":
-		m.overlay = overlayNone
+		return m.closePluginManager()
 	case "j", "down":
 		if s.cursor < len(s.items)-1 {
 			s.cursor++

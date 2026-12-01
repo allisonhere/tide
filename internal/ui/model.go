@@ -403,7 +403,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(next, m.loadFeedsCmd())
 		}
 		if msg.Credential != nil {
-			if m.overlay != overlayPlugins || m.pluginManager.mode != "view" || m.pluginManager.credential != nil || m.pluginManager.cursor >= len(m.pluginManager.items) || m.pluginManager.items[m.pluginManager.cursor].ID != msg.PluginID {
+			if !m.pluginManagerOpen() || m.pluginManager.mode != "view" || m.pluginManager.credential != nil || m.pluginManager.cursor >= len(m.pluginManager.items) || m.pluginManager.items[m.pluginManager.cursor].ID != msg.PluginID {
 				if m.pluginSupervisor != nil {
 					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 					_ = m.pluginSupervisor.CompleteCredential(ctx, msg.PluginID, msg.Credential.RequestID, "", true)
@@ -425,7 +425,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(next, m.pluginVisibilityCmd(false))
 		}
 		if msg.Invalidate {
-			if m.overlay == overlayPlugins && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) && m.pluginManager.items[m.pluginManager.cursor].ID == msg.PluginID {
+			if m.pluginManagerOpen() && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) && m.pluginManager.items[m.pluginManager.cursor].ID == msg.PluginID {
 				if m.pluginManager.busy {
 					m.pluginManager.invalidatePending = true
 					return m, next
@@ -477,7 +477,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			fm.syncTextInputWidthsForRightPane(feedManagerRightPaneWidth(m.width))
 			m.feedManager = fm
 		}
-		if m.overlay == overlayPlugins && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) {
+		if m.pluginManagerOpen() && m.pluginManager.mode == "view" && m.pluginManager.cursor < len(m.pluginManager.items) {
 			m.pluginManager.seq++
 			return m, m.renderPluginViewCmd(m.pluginManager.items[m.pluginManager.cursor].ID, m.pluginManager.seq, "")
 		}
@@ -1168,9 +1168,7 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch {
 	case msg.String() == "P":
-		m.overlay = overlayPlugins
-		m.pluginManager = pluginManagerState{}
-		return m, m.loadPluginsCmd()
+		return m.openSettingsPlugins()
 	case keyMatches(msg, m.keys.Quit):
 		if !m.cfg.Display.ConfirmQuit {
 			return m, m.quitCmd()
@@ -1749,7 +1747,50 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// openSettingsPlugins opens Settings on the Plugins section, which hosts the
+// plugin manager inline.
+func (m Model) openSettingsPlugins() (tea.Model, tea.Cmd) {
+	m.settings = newSettings(m.cfg, m.settingsUpdateState())
+	m.settings.learningDB = m.db
+	m.settings.setStorageState(m.settingsStorageState())
+	m.settings.setActiveSection(ssPlugins)
+	m.settings.setFocusedPane(settingsPaneDetail)
+	m.overlay = overlaySettings
+	m.pluginManager = pluginManagerState{}
+	return m, m.loadPluginsCmd()
+}
+
+// pluginManagerOpen reports whether the plugin manager is on screen and
+// taking keys, either as its own overlay or inside Settings > Plugins.
+func (m Model) pluginManagerOpen() bool {
+	return m.overlay == overlayPlugins || (m.overlay == overlaySettings && m.settings.activeSection == ssPlugins && m.settings.focusedPane == settingsPaneDetail)
+}
+
+// handleSettings wraps the Settings screen with plugin manager hosting: keys
+// go to the manager while the Plugins detail pane is focused, and entering or
+// leaving the section loads or hides the plugin views.
 func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
+	prevSection, prevPane := m.settings.activeSection, m.settings.focusedPane
+	if key, ok := msg.(tea.KeyMsg); ok && prevSection == ssPlugins && prevPane == settingsPaneDetail {
+		if m.pluginManager.mode == "list" && (key.String() == "left" || key.String() == "h") && !m.pluginManager.busy {
+			m.settings.setFocusedPane(settingsPaneSidebar)
+			return m, m.pluginVisibilityCmd(false)
+		}
+		return m.handlePluginManagerKey(key)
+	}
+	next, cmd := m.handleSettingsScreen(msg)
+	nm := next.(Model)
+	switch {
+	case nm.overlay == overlaySettings && nm.settings.activeSection == ssPlugins && prevSection != ssPlugins:
+		nm.pluginManager = pluginManagerState{}
+		cmd = tea.Batch(cmd, nm.loadPluginsCmd())
+	case prevSection == ssPlugins && (nm.overlay != overlaySettings || nm.settings.activeSection != ssPlugins):
+		cmd = tea.Batch(cmd, m.pluginVisibilityCmd(false))
+	}
+	return nm, cmd
+}
+
+func (m Model) handleSettingsScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Settings previews theme changes live, but only commits them to config when the overlay finishes with Save. -allie
 	prevThemeIdx := m.settings.themeIdx
 	newS, cmd, done := m.settings.Update(msg, m.keys)
@@ -1808,10 +1849,6 @@ func (m Model) handleSettings(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, copyToClipboardCmd(cmd)
-	case settingsActionOpenPlugins:
-		m.overlay = overlayPlugins
-		m.pluginManager = pluginManagerState{}
-		return m, m.loadPluginsCmd()
 	}
 	if done {
 		if m.settings.shouldSave {
@@ -3023,7 +3060,9 @@ func (m Model) renderOverlay(base string) string {
 		winW := min(m.width-4, settingsOverlayMaxW)
 		winH := min(m.height-4, 36)
 		chrome := newManagerChrome(winW, m.styles.Theme, m.styles.PlainUI)
-		inner := m.settings.View(winW, winH, chrome)
+		st := m.settings
+		st.embeddedPlugins = m.renderEmbeddedPlugins
+		inner := st.View(winW, winH, chrome)
 		inner = clampView(inner, winW, strings.Count(inner, "\n")+1, chrome.baseBg)
 		box = renderSoftPanelBox(inner, winW, "tide", "settings", chrome)
 

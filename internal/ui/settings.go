@@ -90,7 +90,6 @@ const (
 	sfRetroAccent
 	sfTheme
 	sfConfirmQuit
-	sfOpenPlugins
 	// sfBackToSections is the first focusable target in the detail pane.
 	// Activating it restores focus to the sidebar so users never auto-land on a text input.
 	sfBackToSections
@@ -127,7 +126,6 @@ const (
 	settingsActionOpenRepo
 	settingsActionOpenIssues
 	settingsActionCopyManualInstall
-	settingsActionOpenPlugins
 )
 
 const (
@@ -238,6 +236,9 @@ type Settings struct {
 	updateCheckOnStartup bool
 	update               settingsUpdateState
 	action               settingsAction
+
+	// embeddedPlugins renders the host plugin manager inside the Plugins section.
+	embeddedPlugins func(width, height int) string
 
 	// AI
 	learningDB          *db.DB
@@ -674,7 +675,7 @@ func (s Settings) sectionFields(section settingsSection) []settingsField {
 		}
 		return append(fields, sfFeedRefreshInterval, sfFeedMaxBody, sfFeedRetentionDays, sfFeedMuteKeywords)
 	case ssPlugins:
-		return []settingsField{sfBackToSections, sfOpenPlugins}
+		return []settingsField{sfBackToSections}
 	case ssUpdates:
 		fields := []settingsField{sfBackToSections, sfUpdateCheckOnStartup, sfUpdateCheckNow}
 		if s.updateNowActionVisible() {
@@ -1054,18 +1055,6 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 			return s, nil, false
 		}
 		return s, nil, false
-	case sfOpenPlugins:
-		if keyMatches(key, keys.Enter, keys.Space) {
-			s.action = settingsActionOpenPlugins
-		}
-		if keyMatches(key, keys.Down) {
-			s.setFocusedField(s.nextField())
-		}
-		if keyMatches(key, keys.Up) {
-			s.setFocusedField(s.prevField())
-		}
-		return s, nil, false
-
 	case sfIcons:
 		if keyMatches(key, keys.Space) || keyMatches(key, keys.Enter) {
 			s.icons = !s.icons
@@ -1447,6 +1436,16 @@ func (s Settings) View(width, height int, chrome managerChrome) string {
 	return lipgloss.JoinVertical(lipgloss.Left, gap, body, hints)
 }
 
+// settingsDetailSize is the area the detail pane gets inside a Settings panel
+// of the given size: the sidebar split plus the gap and hint rows.
+func settingsDetailSize(width, height int) (int, int) {
+	leftW := clamp(width/4, 14, 18)
+	if width-leftW-1 < 32 {
+		leftW = max(14, width-33)
+	}
+	return max(18, width-leftW-1), max(1, height-2)
+}
+
 func (s Settings) viewSplit(width, height int, chrome managerChrome) string {
 	leftW := clamp(width/4, 14, 18)
 	if width-leftW-1 < 32 {
@@ -1487,6 +1486,9 @@ func (s Settings) viewSectionsPane(width, height int, chrome managerChrome) stri
 }
 
 func (s Settings) viewSectionPane(width, height int, chrome managerChrome) string {
+	if s.activeSection == ssPlugins && s.embeddedPlugins != nil {
+		return lipgloss.NewStyle().Width(width).Height(height).Background(chrome.baseBg).Render(clampView(s.embeddedPlugins(width, height), width, height, chrome.baseBg))
+	}
 	title := settingsSectionLabels[s.activeSection]
 	body := s.viewSectionBody(width, chrome)
 	titleRow := softRail(chrome, s.focusedPane == settingsPaneDetail, chrome.baseBg) +
@@ -1586,8 +1588,8 @@ func (s Settings) viewSectionBody(width int, chrome managerChrome) settingsSecti
 		b.addGroup("Filtering")
 		b.addInput("Mute titles containing", s.muteKeywordsInput, sfFeedMuteKeywords)
 	case ssPlugins:
-		b.addGroup("Extensions")
-		b.addAction("Manage plugins", "Open plugins, add new ones, or change their settings", sfOpenPlugins)
+		// The plugin manager is rendered inline by the host (embeddedPlugins).
+		b.addGroup("Plugins")
 
 	case ssUpdates:
 		b.addGroup("Updates")
@@ -1885,6 +1887,9 @@ func (s Settings) viewHints(width int, chrome managerChrome) string {
 			"esc", "save & close",
 			"q", "discard",
 		)
+	}
+	if s.activeSection == ssPlugins && s.embeddedPlugins != nil {
+		return renderSoftHints(width, chrome, "esc", "sections")
 	}
 	if s.isPickerField() {
 		return renderSoftHints(width, chrome,

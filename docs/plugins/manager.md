@@ -1,6 +1,6 @@
 # Using plugins in Tide
 
-Press **Shift+P**, or open **Settings → Plugins → Manage plugins**. Plugin management opens in a centered modal over the reading layout, using the same titled panel, surface, and shadow conventions as TideMail. Add, settings, review, and error-log screens stay inside this modal. Opening a plugin uses its workspace; Escape returns to the manager modal.
+Press **Shift+P**, or open **Settings** and choose **Plugins**. Plugin management is the Plugins section of Settings: its list is the default view, and add, settings, review, and error-log screens stay inside that pane. Opening a plugin shows its workspace in the same pane. Escape steps back one screen, and from the plugin list it returns to the Settings sections (← does the same); press Escape again to close Settings.
 
 The main screen shows your installed plugins by name, with a description and an On/Off status. Use the arrow keys to choose one. Press **Enter** to open it or **s** to change its settings. If it is off, Enter takes you to the option to turn it on.
 

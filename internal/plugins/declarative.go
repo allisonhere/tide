@@ -157,7 +157,85 @@ func RenderDocumentFocused(d Document, width int, fg, bg, accent lipgloss.Color,
 	if width < 1 || width > 1000 {
 		return "", errors.New("invalid UI width")
 	}
-	return renderComponent(d.Root, width, fg, bg, accent, focusID), nil
+	return fillPlainBackground(renderComponent(d.Root, width, fg, bg, accent, focusID), bg), nil
+}
+
+// fillPlainBackground gives every space drawn with no background the base
+// background. lipgloss joins pad shorter lines with unstyled spaces, which
+// would otherwise let the terminal's own background show at line ends and
+// between columns.
+func fillPlainBackground(s string, bg lipgloss.Color) string {
+	if bg == "" || !strings.Contains(s, " ") {
+		return s
+	}
+	filler := lipgloss.NewStyle().Background(bg)
+	var out strings.Builder
+	var spaces int
+	flush := func() {
+		if spaces > 0 {
+			out.WriteString(filler.Render(strings.Repeat(" ", spaces)))
+			spaces = 0
+		}
+	}
+	bgActive := false
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			end := i + 2
+			for end < len(s) && (s[end] == ';' || s[end] == ':' || (s[end] >= '0' && s[end] <= '9')) {
+				end++
+			}
+			if end < len(s) && s[end] == 'm' {
+				flush()
+				bgActive = sgrBackgroundActive(s[i+2:end], bgActive)
+				out.WriteString(s[i : end+1])
+				i = end + 1
+				continue
+			}
+		}
+		if s[i] == ' ' && !bgActive {
+			spaces++
+			i++
+			continue
+		}
+		flush()
+		out.WriteByte(s[i])
+		i++
+	}
+	flush()
+	return out.String()
+}
+
+// sgrBackgroundActive tracks whether an SGR parameter list leaves a
+// background colour set.
+func sgrBackgroundActive(params string, active bool) bool {
+	if params == "" {
+		return false
+	}
+	parts := strings.Split(strings.ReplaceAll(params, ":", ";"), ";")
+	for i := 0; i < len(parts); i++ {
+		switch p := parts[i]; {
+		case p == "0" || p == "" || p == "49":
+			active = false
+		case p == "48":
+			active = true
+			if i+1 < len(parts) && parts[i+1] == "2" {
+				i += 4
+			} else if i+1 < len(parts) && parts[i+1] == "5" {
+				i += 2
+			}
+		case p == "38":
+			if i+1 < len(parts) && parts[i+1] == "2" {
+				i += 4
+			} else if i+1 < len(parts) && parts[i+1] == "5" {
+				i += 2
+			}
+		case len(p) == 2 && (p[0] == '4' && p[1] >= '0' && p[1] <= '7'):
+			active = true
+		case len(p) == 3 && p[0] == '1' && p[1] == '0' && p[2] >= '0' && p[2] <= '7':
+			active = true
+		}
+	}
+	return active
 }
 func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color, focusID string) string {
 	if c.MinWidth > width {
@@ -167,9 +245,13 @@ func renderComponent(c Component, width int, fg, bg, accent lipgloss.Color, focu
 	if c.Style.FG != "" {
 		style = style.Foreground(lipgloss.Color(c.Style.FG))
 	}
+	borderBG := bg
 	if c.Style.BG != "" {
 		style = style.Background(lipgloss.Color(c.Style.BG))
+		borderBG = lipgloss.Color(c.Style.BG)
 	}
+	// Border cells are drawn with the default background unless told otherwise.
+	style = style.BorderBackground(borderBG)
 	if c.Style.Border == "round" {
 		style = style.Border(lipgloss.RoundedBorder())
 	}

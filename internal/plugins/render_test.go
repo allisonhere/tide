@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 func TestCanvasRenderUnicodeAndSafety(t *testing.T) {
@@ -57,5 +58,63 @@ func TestDeclarativeFocusIDsAndDuplicateRejection(t *testing.T) {
 	d.Root.Children[2].ID = "first"
 	if err := d.Validate(); err == nil {
 		t.Fatal("duplicate interaction ID accepted")
+	}
+}
+
+// unstyledSpaces counts visible cells (spaces and borders alike) drawn while
+// no background colour is active.
+func unstyledSpaces(s string) int {
+	count, bgActive := 0, false
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			end := i + 2
+			for end < len(s) && (s[end] == ';' || (s[end] >= '0' && s[end] <= '9')) {
+				end++
+			}
+			if end < len(s) && s[end] == 'm' {
+				bgActive = sgrBackgroundActive(s[i+2:end], bgActive)
+				i = end + 1
+				continue
+			}
+		}
+		if s[i] != '\n' && !bgActive {
+			count++
+		}
+		i++
+	}
+	return count
+}
+
+func TestDeclarativeRenderLeavesNoUnstyledPadding(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(termenv.Ascii) })
+	d := Document{Version: 1, Root: Component{Type: "column", Children: []Component{
+		{Type: "heading", Text: "Hi"},
+		{Type: "text", Text: "A much longer line of text than the heading"},
+		{Type: "row", Children: []Component{
+			{Type: "column", Children: []Component{{Type: "text", Text: "one"}, {Type: "text", Text: "two"}, {Type: "text", Text: "three"}}},
+			{Type: "text", Text: "side"},
+		}},
+		{Type: "button", ID: "boxed", Text: "Boxed", Style: ComponentStyle{Border: "round"}},
+	}}}
+	// The premise: lipgloss joins leave unstyled spaces behind.
+	if unstyledSpaces(renderComponent(d.Root, 60, "#ffffff", "#112233", "#ff0000", "")) == 0 {
+		t.Fatal("document no longer produces unstyled padding, so this test checks nothing")
+	}
+	out, err := RenderDocument(d, 60, "#ffffff", "#112233", "#ff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := unstyledSpaces(out); n != 0 {
+		t.Fatalf("%d spaces drawn without a background: %q", n, out)
+	}
+	if !strings.Contains(ansi.Strip(out), "A much longer line of text") {
+		t.Fatalf("text lost: %q", out)
+	}
+	// Filling must not change what is on screen, only how it is coloured.
+	for _, line := range strings.Split(out, "\n") {
+		if w := ansi.StringWidth(line); w > 60 {
+			t.Fatalf("line wider than the document: %d", w)
+		}
 	}
 }

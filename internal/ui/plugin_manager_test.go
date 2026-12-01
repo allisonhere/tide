@@ -271,7 +271,7 @@ func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	m = next.(Model)
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
 	m = next.(Model)
-	if m.overlay != overlayPlugins || cmd == nil {
+	if m.overlay != overlaySettings || m.settings.activeSection != ssPlugins || cmd == nil {
 		t.Fatal("P did not open Plugin Manager")
 	}
 	next, _ = m.Update(cmd())
@@ -340,8 +340,14 @@ func TestPluginManagerLocalInstallAndKeys(t *testing.T) {
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m = next.(Model)
+	if m.overlay != overlaySettings || m.settings.focusedPane != settingsPaneSidebar {
+		t.Fatal("escape did not return to the Settings sections")
+	}
+	// q discards Settings, so the test never writes a config file.
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	m = next.(Model)
 	if m.overlay != overlayNone {
-		t.Fatal("escape did not restore reader")
+		t.Fatal("closing Settings did not restore reader")
 	}
 }
 
@@ -459,17 +465,19 @@ func TestPluginManagerEntryPointsFitTerminal(t *testing.T) {
 			var cmd tea.Cmd
 			if entry == "shortcut" {
 				next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("P")})
+				m = next.(Model)
 			} else {
-				m.overlay = overlaySettings
-				m.settings = newSettings(m.cfg, m.settingsUpdateState())
-				m.settings.setActiveSection(ssPlugins)
-				m.settings.focusedPane = settingsPaneDetail
-				m.settings.setFocusedField(sfOpenPlugins)
-				next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+				next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("S")})
+				m = next.(Model)
+				for m.settings.activeSection != ssPlugins {
+					next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+					m = next.(Model)
+				}
+				next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+				m = next.(Model)
 			}
-			m = next.(Model)
-			if m.overlay != overlayPlugins || cmd == nil {
-				t.Fatal("manager did not open")
+			if m.overlay != overlaySettings || m.settings.activeSection != ssPlugins || cmd == nil {
+				t.Fatal("manager did not open inside Settings")
 			}
 			next, _ = m.Update(cmd())
 			m = next.(Model)
