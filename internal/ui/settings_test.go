@@ -793,12 +793,15 @@ func TestSettingsDetailHintsUseEscCategories(t *testing.T) {
 func TestSettingsAboutViewShowsLinksAndTagline(t *testing.T) {
 	s := newSettings(config.DefaultConfig(), settingsUpdateState{})
 	s.setActiveSection(ssAbout)
+	s.aboutWaveFrame = oceanIntroEnd
 
-	view := s.View(100, 30, newManagerChrome(100, CatppuccinMocha, false))
+	view := ansi.Strip(s.View(100, 30, newManagerChrome(100, CatppuccinMocha, false)))
 
 	for _, want := range []string{
 		"ABOUT",
-		"github.com/allisonhere",
+		"Buy me a coffee",
+		"Repository",
+		"Issues",
 		"Thanks for taking a look -allie",
 		"Your feeds, no algorithm, no bullshit",
 	} {
@@ -814,6 +817,7 @@ func TestSettingsAboutActions(t *testing.T) {
 		field      settingsField
 		wantAction settingsAction
 	}{
+		{name: "sponsor", field: sfAboutSponsor, wantAction: settingsActionOpenSponsor},
 		{name: "repo", field: sfAboutRepo, wantAction: settingsActionOpenRepo},
 		{name: "issues", field: sfAboutIssues, wantAction: settingsActionOpenIssues},
 	}

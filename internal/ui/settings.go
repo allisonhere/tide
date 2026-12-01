@@ -65,6 +65,8 @@ const (
 	sfUpdateInstallNow
 	sfUpdateDismissVersion
 	sfUpdateRestartNow
+	sfAboutHeart
+	sfAboutSponsor
 	sfAboutRepo
 	sfAboutIssues
 	sfProvider
@@ -123,6 +125,7 @@ const (
 	settingsActionInstallUpdate
 	settingsActionDismissVersion
 	settingsActionRestartAfterUpdate
+	settingsActionOpenSponsor
 	settingsActionOpenRepo
 	settingsActionOpenIssues
 	settingsActionCopyManualInstall
@@ -131,6 +134,7 @@ const (
 const (
 	tideRepoURL              = "https://github.com/allisonhere/tide"
 	tideIssuesURL            = tideRepoURL + "/issues"
+	tideSponsorURL           = "https://github.com/sponsors/allisonhere"
 	settingsAboutPulsePeriod = 120 * time.Millisecond
 	settingsAboutTwoColMinW  = 56
 	settingsAboutCardGap     = 2
@@ -261,6 +265,10 @@ type Settings struct {
 	changelog          *changelogMetrics // recorded by the draw; see changelogMetrics
 	focusedField       settingsField
 	aboutGradientFrame int
+	aboutRevealFrame   int // the heart's easter egg, advanced by the pulse
+	aboutRevealActive  bool
+	aboutWaveFrame     int // animates the ocean scene
+	detailHeight       int // height of the About pane, set during View
 	aiValidatePending  bool
 	aiTestError        string
 	aiTestOk           bool
@@ -534,6 +542,9 @@ func (s *Settings) setActiveSection(section settingsSection) {
 	s.activeSection = section
 	if section != ssAbout {
 		s.aboutGradientFrame = 0
+		s.aboutRevealFrame = 0
+		s.aboutRevealActive = false
+		s.aboutWaveFrame = 0 // replay the intro next time About opens
 	}
 	if section != ssChangelog {
 		s.changelogScroll = 0
@@ -708,7 +719,11 @@ func (s Settings) sectionFields(section settingsSection) []settingsField {
 	case ssChangelog:
 		return []settingsField{sfBackToSections}
 	case ssAbout:
-		return []settingsField{sfBackToSections, sfAboutRepo, sfAboutIssues}
+		if ThemeUsesASCII(s.themeName) {
+			// The plain screen's heart is decoration only.
+			return []settingsField{sfBackToSections, sfAboutSponsor, sfAboutRepo, sfAboutIssues}
+		}
+		return []settingsField{sfBackToSections, sfAboutHeart, sfAboutSponsor, sfAboutRepo, sfAboutIssues}
 	default:
 		return nil
 	}
@@ -716,6 +731,8 @@ func (s Settings) sectionFields(section settingsSection) []settingsField {
 
 func settingsActionURL(action settingsAction) string {
 	switch action {
+	case settingsActionOpenSponsor:
+		return tideSponsorURL
 	case settingsActionOpenRepo:
 		return tideRepoURL
 	case settingsActionOpenIssues:
@@ -735,7 +752,7 @@ func (s Settings) aboutPulseCmd() tea.Cmd {
 	if s.activeSection != ssAbout {
 		return nil
 	}
-	return settingsAboutPulseCmd()
+	return tea.Batch(settingsAboutPulseCmd(), settingsAboutWaveCmd())
 }
 
 func (s Settings) nextField() settingsField {
@@ -948,7 +965,26 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 		if s.aboutGradientFrame >= settingsAboutFrameReset {
 			s.aboutGradientFrame = 0
 		}
+		if s.aboutRevealActive {
+			s.aboutRevealFrame++
+			if s.aboutRevealFrame >= settingsAboutRevealTotal {
+				s.aboutRevealFrame = 0
+				s.aboutRevealActive = false
+			}
+		}
 		return s, settingsAboutPulseCmd(), false
+	}
+	if _, ok := msg.(settingsAboutWaveMsg); ok {
+		if s.activeSection != ssAbout {
+			s.aboutWaveFrame = 0
+			return s, nil, false
+		}
+		s.aboutWaveFrame++
+		// Settle after a while so an idle Tide stops redrawing the scene.
+		if s.aboutWaveFrame >= settingsAboutWaveSettleFrame {
+			return s, nil, false
+		}
+		return s, settingsAboutWaveCmd(), false
 	}
 
 	if res, ok := msg.(AIValidateDoneMsg); ok {
@@ -1331,6 +1367,27 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 			s.setFocusedField(s.prevField())
 		}
 
+	case sfAboutHeart:
+		switch {
+		case keyMatches(key, keys.Space) || keyMatches(key, keys.Enter):
+			s.aboutRevealActive = true
+			s.aboutRevealFrame = 0
+		case keyMatches(key, keys.Down):
+			s.setFocusedField(s.nextField())
+		case keyMatches(key, keys.Up):
+			s.setFocusedField(s.prevField())
+		}
+
+	case sfAboutSponsor:
+		switch {
+		case keyMatches(key, keys.Space) || keyMatches(key, keys.Enter):
+			s.action = settingsActionOpenSponsor
+		case keyMatches(key, keys.Down):
+			s.setFocusedField(s.nextField())
+		case keyMatches(key, keys.Up):
+			s.setFocusedField(s.prevField())
+		}
+
 	case sfAboutRepo:
 		switch {
 		case keyMatches(key, keys.Space) || keyMatches(key, keys.Enter):
@@ -1489,6 +1546,15 @@ func (s Settings) viewSectionPane(width, height int, chrome managerChrome) strin
 	if s.activeSection == ssPlugins && s.embeddedPlugins != nil {
 		return lipgloss.NewStyle().Width(width).Height(height).Background(chrome.baseBg).Render(clampView(s.embeddedPlugins(width, height), width, height, chrome.baseBg))
 	}
+	if s.activeSection == ssAbout && !chrome.plainUI {
+		// The ocean scene fills the pane on black, with no title row.
+		black := lipgloss.Color("#000000")
+		chrome.baseBg = black
+		chrome.muted = readableText(chrome.muted, black, 4.5)
+		s.detailHeight = height
+		body := s.viewSectionBody(width, chrome)
+		return lipgloss.NewStyle().Width(width).Height(height).Background(black).Render(s.scrollSectionBody(body, width, height, chrome))
+	}
 	title := settingsSectionLabels[s.activeSection]
 	body := s.viewSectionBody(width, chrome)
 	titleRow := softRail(chrome, s.focusedPane == settingsPaneDetail, chrome.baseBg) +
@@ -1531,7 +1597,12 @@ func (s Settings) viewSectionBody(width int, chrome managerChrome) settingsSecti
 		return s.renderChangelogSection(width, chrome)
 	}
 	if s.activeSection == ssAbout {
-		body := s.renderAboutSection(width, chrome)
+		var body settingsSectionBody
+		if chrome.plainUI {
+			body = s.renderPlainAboutSection(width, chrome)
+		} else {
+			body = s.renderAboutOceanSection(width, chrome)
+		}
 		body = s.prependBackLink(body, width, chrome)
 		return body
 	}
@@ -2456,6 +2527,20 @@ func (s Settings) renderAboutSection(width int, chrome managerChrome) settingsSe
 			sfAboutIssues: linksStart,
 		},
 	}
+}
+
+// renderPlainAboutSection is the original About screen with a sponsor card,
+// for plain themes that cannot draw the ocean scene.
+func (s Settings) renderPlainAboutSection(width int, chrome managerChrome) settingsSectionBody {
+	body := s.renderAboutSection(width, chrome)
+	card := s.renderAboutLinkCard(max(1, width), "SPONSOR", "buy me a coffee", tideSponsorURL, s.focusedField == sfAboutSponsor, chrome)
+	at := body.anchors[sfAboutRepo]
+	lines := append([]string{}, body.lines[:at]...)
+	lines = append(lines, strings.Split(card, "\n")...)
+	shift := len(lines) - at
+	body.lines = append(lines, body.lines[at:]...)
+	body.anchors = map[settingsField]int{sfAboutSponsor: at, sfAboutRepo: at + shift, sfAboutIssues: at + shift}
+	return body
 }
 
 func (s Settings) renderAboutHero(width int, chrome managerChrome) string {
