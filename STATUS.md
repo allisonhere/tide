@@ -1,12 +1,21 @@
-# Status — 2026-11-30
+# Status — 2026-12-13
 
 ## Current branch: main
 
-Latest release: v1.3.6. The work under **Unreleased on main** is merged and pushed but not tagged.
+Latest release: v1.4.1. Nothing on main is unreleased.
 
 ## What's working
 
-### Unreleased on main
+### v1.4.1
+- **OPML** (`internal/opml`, `FeedManager.importCmd` / `exportCmd`): import walks nested outlines
+  and recreates folders (#16, Liferea exports), reports added and already-subscribed counts, keeps
+  a failure on the import screen, and fetches the new feeds on the next feed load
+  (`Model.fetchImportedFeeds`). Export writes folders as group outlines.
+- **match-omarchy** (`internal/omarchy.Available`, `internal/ui/theme_omarchy.go`): offered and
+  followed only on an Omarchy desktop; a config with no saved theme (`config.ThemeUnset`) follows
+  the desktop theme there (`ui.WithSystemTheme`).
+
+### v1.4.0
 - **Group summaries** (`internal/ui/group_summary.go`, `group_progress.go`, `internal/ai/group.go`):
   All Unread, folders and feeds, cached per scope and coverage in `group_summaries`; database schema
   18. Local articles only. Not yet confirmed with a real AI provider, nor is interest learning.
@@ -78,9 +87,10 @@ Latest release: v1.3.6. The work under **Unreleased on main** is merged and push
   installing a second copy under `~/.local/bin`.
 
 ## Known issues / next up
-- Cut the next release. `deploy.conf` sets `RELEASE_NOTES="generated"`, so neither `./deploy.sh`
+- When cutting a release: `deploy.conf` sets `RELEASE_NOTES="generated"`, so neither `./deploy.sh`
   nor `./release.sh` rolls the changelog heading: move entries from **Unreleased** to a version
-  heading by hand
+  heading by hand (v1.4.0 shipped without this; fixed in v1.4.1)
+- `tide-bin` on the AUR is published separately with `./deploy.sh` → **AUR → Publish tide-bin**
 - Merged views (All Unread, folders) and mute keywords cover local feeds only. Google Reader /
   FreshRSS feeds are fetched live per feed and never stored, so they appear only under their own
   rows

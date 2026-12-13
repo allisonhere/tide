@@ -5,6 +5,32 @@ bundled into the app: Settings → Changelog.
 
 ## Unreleased
 
+## v1.4.1
+
+### Added
+
+- OPML import recreates folders: feeds grouped in the file are placed in folders of the same name.
+  OPML export writes your folders the same way, so an export imports back with them.
+- On an [Omarchy](https://omarchy.org) desktop, Tide follows the desktop theme (`match-omarchy`)
+  until you choose a theme of your own.
+
+### Changed
+
+- `match-omarchy` is offered in the theme picker only on an Omarchy desktop. A config that names it
+  on another system uses the first built-in theme.
+- Imported feeds are fetched as soon as the import finishes.
+
+### Fixed
+
+- Importing an OPML file exported from Liferea, or from any reader that groups feeds in folders,
+  imported nothing (#16).
+- A failed import now stays on the import screen with the reason, and a successful one reports how
+  many feeds were added and how many you already had. Before, the result was easy to miss.
+- The import path accepts quoted paths and `file://` URLs, as pasted from a file manager, and OPML
+  files that are not UTF-8 are read correctly.
+
+## v1.4.0
+
 ### Added
 
 - **Group summaries.** Press `s` on All Unread, a folder or a feed for an AI summary of its

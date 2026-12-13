@@ -9,8 +9,13 @@ The reusable themed UI toolkit derived from Tide is available as
 
 ## What’s new
 
-These are on `main` and not yet in a release. To use them now,
-[build from source](#installation).
+**OPML import that keeps your folders (v1.4.1).** Importing an export from
+Liferea, or any reader that groups feeds in folders, now brings in every feed
+and recreates the folders. The new feeds are fetched straight away, and export
+writes folders too. On an [Omarchy](https://omarchy.org) desktop, Tide follows
+your desktop theme until you pick one.
+
+### In v1.4.0
 
 **Group summaries: catch up on many articles at once.** Press `s` on **All
 Unread**, a folder or a feed and Tide boils its articles down to a few themes,
@@ -180,6 +185,8 @@ Enter to restart, Esc to restart later.
   couple of seconds when you switch your desktop theme. It is only offered in
   the theme picker on an Omarchy desktop; a config that names it elsewhere
   quietly uses the first built-in theme.
+  On an Omarchy desktop it is also what Tide uses until you save a theme of
+  your own.
 
 ## Installation
 
@@ -547,7 +554,7 @@ Default Ollama settings:
 Example `config.toml`:
 
 ```toml
-theme = "catppuccin-mocha"
+theme = "catppuccin-mocha" # when unset: match-omarchy on Omarchy, else catppuccin-mocha
 
 [display]
 icons = false
