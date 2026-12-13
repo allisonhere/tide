@@ -187,3 +187,29 @@ green = "#40a02b"
 		t.Error("CurrentSignature should be non-empty when state exists")
 	}
 }
+
+func TestAvailable(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir()) // no omarchy-theme-color
+	if Available() {
+		t.Fatal("empty state reported as Omarchy")
+	}
+	if err := os.MkdirAll(filepath.Join(stateDir(), "current", "theme"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !Available() {
+		t.Fatal("staged theme directory not detected")
+	}
+}
+
+func TestAvailableFromResolverOnPath(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "omarchy-theme-color"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if !Available() {
+		t.Fatal("resolver on PATH not detected")
+	}
+}

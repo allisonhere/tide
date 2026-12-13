@@ -244,3 +244,52 @@ func TestMuteKeywordsRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected keywords after round trip: %q", got)
 	}
 }
+
+func TestLoadReportsWhetherAThemeWasChosen(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file      string // empty means no config file
+		wantUnset bool
+		wantTheme string
+	}{
+		"no config file":     {file: "", wantUnset: true, wantTheme: "catppuccin-mocha"},
+		"no theme key":       {file: "[display]\ndensity = \"compact\"\n", wantUnset: true, wantTheme: "catppuccin-mocha"},
+		"explicit default":   {file: "theme = \"catppuccin-mocha\"\n", wantUnset: false, wantTheme: "catppuccin-mocha"},
+		"explicit other one": {file: "theme = \"dracula\"\n", wantUnset: false, wantTheme: "dracula"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", dir)
+			if tc.file != "" {
+				if err := os.MkdirAll(filepath.Join(dir, "rss"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "rss", "config.toml"), []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.ThemeUnset != tc.wantUnset || cfg.Theme != tc.wantTheme {
+				t.Fatalf("ThemeUnset=%v Theme=%q, want %v %q", cfg.ThemeUnset, cfg.Theme, tc.wantUnset, tc.wantTheme)
+			}
+		})
+	}
+}
+
+func TestSaveNeverWritesThemeUnset(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := DefaultConfig()
+	cfg.ThemeUnset = true
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ThemeUnset {
+		t.Fatal("saving settings must record the theme, so it counts as chosen from then on")
+	}
+}

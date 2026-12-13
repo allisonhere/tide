@@ -9,13 +9,17 @@ import (
 )
 
 type Config struct {
-	Theme   string        `toml:"theme"`
-	Display DisplayConfig `toml:"display"`
-	Feed    FeedConfig    `toml:"feed"`
-	Updates UpdatesConfig `toml:"updates"`
-	AI      AIConfig      `toml:"ai"`
-	Source  SourceConfig  `toml:"source"`
-	Plugins PluginsConfig `toml:"plugins"`
+	Theme string `toml:"theme"`
+	// ThemeUnset is true when Load found no saved theme choice: no config file,
+	// or no theme key in it. It is never written, and lets the host pick a
+	// system-appropriate default without overriding anyone's explicit choice.
+	ThemeUnset bool          `toml:"-"`
+	Display    DisplayConfig `toml:"display"`
+	Feed       FeedConfig    `toml:"feed"`
+	Updates    UpdatesConfig `toml:"updates"`
+	AI         AIConfig      `toml:"ai"`
+	Source     SourceConfig  `toml:"source"`
+	Plugins    PluginsConfig `toml:"plugins"`
 }
 type PluginsConfig struct {
 	RegistryURL string `toml:"registry_url"`
@@ -141,7 +145,9 @@ func Load() (Config, error) {
 
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return DefaultConfig(), nil
+		cfg := DefaultConfig()
+		cfg.ThemeUnset = true
+		return cfg, nil
 	}
 	if err != nil {
 		return DefaultConfig(), err
@@ -149,9 +155,11 @@ func Load() (Config, error) {
 
 	// Start from defaults so missing keys keep their default values.
 	cfg := DefaultConfig()
-	if _, err := toml.Decode(string(data), &cfg); err != nil {
+	meta, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return DefaultConfig(), err
 	}
+	cfg.ThemeUnset = !meta.IsDefined("theme")
 	if cfg.Feed.MaxBodyMiB <= 0 {
 		cfg.Feed.MaxBodyMiB = DefaultConfig().Feed.MaxBodyMiB
 	}

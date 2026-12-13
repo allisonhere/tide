@@ -51,7 +51,7 @@ func ApplyDisplayOverrides(t Theme, cfg config.Config) Theme {
 
 // MergedThemeFromConfig resolves cfg.Theme to a builtin theme and applies retro overrides.
 func MergedThemeFromConfig(cfg config.Config) (Theme, int) {
-	if isMatchOmarchy(cfg.Theme) {
+	if usesOmarchyTheme(cfg.Theme) {
 		return ApplyDisplayOverrides(omarchyOrFallbackTheme(), cfg), omarchyIndex
 	}
 	base, idx := ThemeByName(cfg.Theme)

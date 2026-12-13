@@ -41,7 +41,7 @@ var (
 var BuiltinThemes = tideui.BuiltinThemes
 
 func ThemeByName(name string) (Theme, int) {
-	if isMatchOmarchy(name) {
+	if usesOmarchyTheme(name) {
 		return omarchyPlaceholderTheme, omarchyIndex
 	}
 	for i, t := range BuiltinThemes {
@@ -52,13 +52,16 @@ func ThemeByName(name string) (Theme, int) {
 	return BuiltinThemes[0], 0
 }
 
-// PickableThemes is BuiltinThemes plus the runtime-resolved "match-omarchy"
-// pseudo-theme. The theme pickers (Settings screen and the T overlay) iterate
-// this; contrast tests keep iterating BuiltinThemes only.
+// PickableThemes is BuiltinThemes plus, on an Omarchy desktop, the
+// runtime-resolved "match-omarchy" pseudo-theme. The theme pickers (Settings
+// screen and the T overlay) iterate this; contrast tests keep iterating
+// BuiltinThemes only. Off Omarchy the option is never shown.
 func PickableThemes() []Theme {
 	out := make([]Theme, 0, len(BuiltinThemes)+1)
 	out = append(out, BuiltinThemes...)
-	out = append(out, omarchyPlaceholderTheme)
+	if omarchyAvailable() {
+		out = append(out, omarchyPlaceholderTheme)
+	}
 	return out
 }
 

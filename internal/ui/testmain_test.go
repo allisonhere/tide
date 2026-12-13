@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	omarchyAvailable = func() bool { return true } // tests act as on Omarchy unless they override
 	os.Setenv("XDG_CONFIG_HOME", cfgDir)
 	os.Setenv("XDG_DATA_HOME", dataDir)
 	os.Setenv("HOME", homeDir)

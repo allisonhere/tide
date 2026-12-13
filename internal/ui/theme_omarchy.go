@@ -2,11 +2,13 @@ package ui
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/allisonhere/tide/internal/config"
 	"github.com/allisonhere/tide/internal/omarchy"
 )
 
@@ -28,6 +30,26 @@ var omarchyPlaceholderTheme = func() Theme {
 	t.Family, t.Variant = "", "" // not part of the Catppuccin group in the picker
 	return t
 }()
+
+// omarchyAvailable reports, once per run, whether this is an Omarchy desktop.
+// Off Omarchy the match-omarchy theme is never offered or followed. Tests
+// replace it.
+var omarchyAvailable = sync.OnceValue(omarchy.Available)
+
+// usesOmarchyTheme reports whether name selects the Omarchy-following theme on
+// a machine that can actually follow it. A config copied from an Omarchy
+// desktop quietly falls back to the default theme elsewhere.
+func usesOmarchyTheme(name string) bool { return isMatchOmarchy(name) && omarchyAvailable() }
+
+// WithSystemTheme applies the system-appropriate default theme, silently: on
+// an Omarchy desktop, a config with no saved theme choice follows the desktop
+// theme. An explicit choice, including "catppuccin-mocha", is never replaced.
+func WithSystemTheme(cfg config.Config) config.Config {
+	if cfg.ThemeUnset && omarchyAvailable() {
+		cfg.Theme = ThemeNameMatchOmarchy
+	}
+	return cfg
+}
 
 // isMatchOmarchy reports whether name selects the Omarchy-following theme.
 func isMatchOmarchy(name string) bool {
@@ -172,7 +194,7 @@ func omarchySignature() string { return omarchy.CurrentSignature() }
 // live-follow poll command when the active theme is "match-omarchy" and no poll
 // loop is already running; otherwise nil.
 func (m *Model) startOmarchyWatchIfNeeded() tea.Cmd {
-	if !isMatchOmarchy(m.cfg.Theme) {
+	if !usesOmarchyTheme(m.cfg.Theme) {
 		return nil
 	}
 	m.omarchySig = omarchySignature()
@@ -187,7 +209,7 @@ func (m *Model) startOmarchyWatchIfNeeded() tea.Cmd {
 // theme changed and re-arms itself while "match-omarchy" is active; it stops
 // (returns no command) once the theme is something else.
 func (m Model) handleOmarchyThemeTick() (tea.Model, tea.Cmd) {
-	if !isMatchOmarchy(m.cfg.Theme) {
+	if !usesOmarchyTheme(m.cfg.Theme) {
 		m.omarchyWatching = false
 		return m, nil
 	}

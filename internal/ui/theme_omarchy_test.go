@@ -130,3 +130,48 @@ func TestPickableThemesHasMatchOmarchyLast(t *testing.T) {
 		t.Errorf("ThemeByName(%q) index = %d, want %d", ThemeNameMatchOmarchy, idx, omarchyIndex)
 	}
 }
+
+func TestMatchOmarchyIsNeverOfferedOffOmarchy(t *testing.T) {
+	previous := omarchyAvailable
+	omarchyAvailable = func() bool { return false }
+	t.Cleanup(func() { omarchyAvailable = previous })
+
+	for _, th := range PickableThemes() {
+		if isMatchOmarchy(th.Name) {
+			t.Fatal("match-omarchy offered on a non-Omarchy system")
+		}
+	}
+	if len(PickableThemes()) != len(BuiltinThemes) {
+		t.Fatalf("picker has %d themes, want %d", len(PickableThemes()), len(BuiltinThemes))
+	}
+	// A config copied from an Omarchy desktop quietly uses the default theme.
+	merged, idx := MergedThemeFromConfig(config.Config{Theme: ThemeNameMatchOmarchy})
+	if idx != 0 || isMatchOmarchy(merged.Name) {
+		t.Fatalf("off Omarchy resolved to %q at %d, want the default theme at 0", merged.Name, idx)
+	}
+	if _, idx := ThemeByName(ThemeNameMatchOmarchy); idx != 0 {
+		t.Fatalf("ThemeByName index = %d, want 0", idx)
+	}
+	m := Model{cfg: config.Config{Theme: ThemeNameMatchOmarchy}}
+	if m.startOmarchyWatchIfNeeded() != nil {
+		t.Fatal("watching Omarchy for changes on a non-Omarchy system")
+	}
+}
+
+func TestSystemThemeDefaultIsSilentAndNeverOverridesAChoice(t *testing.T) {
+	unset := config.DefaultConfig()
+	unset.ThemeUnset = true
+	if got := WithSystemTheme(unset).Theme; got != ThemeNameMatchOmarchy {
+		t.Fatalf("no saved choice on Omarchy: theme = %q, want %q", got, ThemeNameMatchOmarchy)
+	}
+	chosen := config.DefaultConfig() // theme explicitly set, even to the stock default
+	if got := WithSystemTheme(chosen).Theme; got != chosen.Theme {
+		t.Fatalf("explicit theme replaced: %q", got)
+	}
+	previous := omarchyAvailable
+	omarchyAvailable = func() bool { return false }
+	t.Cleanup(func() { omarchyAvailable = previous })
+	if got := WithSystemTheme(unset).Theme; got != unset.Theme {
+		t.Fatalf("off Omarchy changed the theme to %q", got)
+	}
+}

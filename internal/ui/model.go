@@ -321,7 +321,7 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 		confirmedTheme:        themeIdx,
 		activeTheme:           themeIdx,
 		omarchySig:            omarchySignature(),
-		omarchyWatching:       isMatchOmarchy(cfg.Theme),
+		omarchyWatching:       usesOmarchyTheme(cfg.Theme),
 		styles:                BuildStyles(merged, cfg.Display.Density, cfg.Display.PaneCorners),
 		feedManager:           NewFeedManager(database),
 		searchInput:           si,
@@ -360,7 +360,7 @@ func (m Model) Init() tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	}
-	if isMatchOmarchy(m.cfg.Theme) {
+	if usesOmarchyTheme(m.cfg.Theme) {
 		cmds = append(cmds, omarchyWatchCmd())
 	}
 	// The heartbeat runs whether or not the background refresh is on, so

@@ -145,8 +145,8 @@ Enter to restart, Esc to restart later.
 - Optional title wrapping in the article list and article pane (Settings → Display; off by default)
 - 51 built-in themes (Catppuccin, Tokyo Night, GitHub, Kanagawa, Nightfox, Ayu and more) in a grouped,
   searchable picker (`T`, then `/` to filter), including customizable VT52 and VT100 palettes, plus
-  `match-omarchy` which follows your current [Omarchy](https://omarchy.org)
-  desktop theme (contrast-corrected, updates live)
+  `match-omarchy` (shown only on an [Omarchy](https://omarchy.org) desktop) which
+  follows your current desktop theme (contrast-corrected, updates live)
 - Terminal background sync (OSC 11)
 
 ## Themes
@@ -177,8 +177,9 @@ Enter to restart, Esc to restart later.
 - `match-omarchy` — follows the current [Omarchy](https://omarchy.org) desktop
   theme, remapped and contrast-corrected to the same readability bar as the
   built-ins. Works for light and dark Omarchy themes and repaints within a
-  couple of seconds when you switch your desktop theme. Falls back to
-  `catppuccin-mocha` when Omarchy isn't installed.
+  couple of seconds when you switch your desktop theme. It is only offered in
+  the theme picker on an Omarchy desktop; a config that names it elsewhere
+  quietly uses the first built-in theme.
 
 ## Installation
 

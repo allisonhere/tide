@@ -66,6 +66,22 @@ func themeNamePath() string {
 	return filepath.Join(d, "current", "theme.name")
 }
 
+// Available reports whether this looks like an Omarchy desktop: its staged
+// theme state exists, or its theme resolver is installed. It only stats paths,
+// so callers may cache it but need not.
+func Available() bool {
+	for _, p := range []string{currentThemeDir(), themeNamePath()} {
+		if p == "" {
+			continue
+		}
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	_, err := exec.LookPath("omarchy-theme-color")
+	return err == nil
+}
+
 // currentThemeName reads the active theme slug, or "" if unavailable.
 func currentThemeName() string {
 	p := themeNamePath()
