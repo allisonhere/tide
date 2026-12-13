@@ -59,8 +59,9 @@ type FolderDeletedMsg struct {
 	Err      error
 }
 type OPMLImportedMsg struct {
-	Count int
-	Err   error
+	Count   int // feeds added
+	Skipped int // feeds that could not be added, normally already subscribed
+	Err     error
 }
 type OPMLExportedMsg struct {
 	Path string

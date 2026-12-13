@@ -1744,51 +1744,121 @@ func (fm *FeedManager) deleteFolderCmd(folderID int64) tea.Cmd {
 func (fm *FeedManager) importCmd(path string) tea.Cmd {
 	database := fm.db
 	return func() tea.Msg {
-		// Expand ~ if present
-		if strings.HasPrefix(path, "~/") {
-			home, _ := os.UserHomeDir()
-			path = filepath.Join(home, path[2:])
+		path = expandImportPath(path)
+		if path == "" {
+			return OPMLImportedMsg{Err: fmt.Errorf("enter the path to an OPML file")}
 		}
 
 		outlines, err := opml.Import(path)
 		if err != nil {
 			return OPMLImportedMsg{Err: err}
 		}
+		if len(outlines) == 0 {
+			return OPMLImportedMsg{Err: fmt.Errorf("no feeds found in %s", filepath.Base(path))}
+		}
 
-		count := 0
+		folderIDs := map[string]int64{}
+		result := OPMLImportedMsg{}
 		for _, o := range outlines {
-			feedURL := o.XMLURL
-			title := o.Title
-			if title == "" {
-				title = o.Text
+			feedID, err := database.AddFeed(o.XMLURL, o.Name(), "")
+			if err != nil {
+				// Almost always a feed that is already subscribed.
+				result.Skipped++
+				continue
 			}
-			if _, err := database.AddFeed(feedURL, title, ""); err == nil {
-				count++
+			result.Count++
+			if o.Folder == "" {
+				continue
+			}
+			folderID, known := folderIDs[o.Folder]
+			if !known {
+				// A folder that cannot be made leaves its feeds ungrouped.
+				folderID, _ = database.AddFolder(o.Folder, "")
+				folderIDs[o.Folder] = folderID
+			}
+			if folderID != 0 {
+				_ = database.SetFeedFolder(feedID, folderID)
 			}
 		}
-		return OPMLImportedMsg{Count: count}
+		return result
 	}
+}
+
+// expandImportPath turns what was typed or pasted into the import field into
+// a file path: file managers paste quoted paths and file:// URLs.
+func expandImportPath(path string) string {
+	path = strings.TrimSpace(path)
+	if len(path) >= 2 {
+		first, last := path[0], path[len(path)-1]
+		if first == last && (first == '\'' || first == '"') {
+			path = strings.TrimSpace(path[1 : len(path)-1])
+		}
+	}
+	if strings.HasPrefix(path, "file://") {
+		if u, err := url.Parse(path); err == nil && u.Path != "" {
+			path = u.Path
+		}
+	}
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, strings.TrimPrefix(path[1:], "/"))
+		}
+	}
+	return path
+}
+
+// importSummary is the one-line result of an OPML import.
+func importSummary(msg OPMLImportedMsg) string {
+	summary := fmt.Sprintf("imported %d feeds", msg.Count)
+	if msg.Count == 1 {
+		summary = "imported 1 feed"
+	}
+	if msg.Skipped > 0 {
+		summary += fmt.Sprintf(", %d already subscribed", msg.Skipped)
+	}
+	return summary
 }
 
 func (fm *FeedManager) exportCmd() tea.Cmd {
 	feeds := fm.feeds
+	folders := fm.folders
 	return func() tea.Msg {
 		path, err := opml.ExportPath()
 		if err != nil {
 			return OPMLExportedMsg{Err: err}
 		}
 
+		// Feeds in a folder are written inside an outline for that folder,
+		// which is how other readers (and Tide's own import) expect groups.
+		groupAt := make(map[int64]int, len(folders))
 		outlines := make([]opml.Outline, 0, len(feeds))
 		for _, f := range feeds {
 			if f.Kind == "plugin" {
 				continue
 			}
-			outlines = append(outlines, opml.Outline{
+			outline := opml.Outline{
 				Text:   f.Title,
 				Title:  f.Title,
 				Type:   "rss",
 				XMLURL: f.URL,
-			})
+			}
+			name := ""
+			for _, folder := range folders {
+				if folder.ID == f.FolderID {
+					name = folder.Name
+				}
+			}
+			if name == "" {
+				outlines = append(outlines, outline)
+				continue
+			}
+			at, ok := groupAt[f.FolderID]
+			if !ok {
+				at = len(outlines)
+				groupAt[f.FolderID] = at
+				outlines = append(outlines, opml.Outline{Text: name, Title: name})
+			}
+			outlines[at].Children = append(outlines[at].Children, outline)
 		}
 
 		err = opml.Export(outlines, path)

@@ -125,7 +125,7 @@ Enter to restart, Esc to restart later.
 - Comfortable or compact list spacing (Settings → Display; configurable in `config.toml`)
 - Live theme switching with full preview
 - Theme-aware dialogs and overlays
-- Feed manager: add, edit, delete, import/export OPML
+- Feed manager: add, edit, delete, import/export OPML. Import reads feeds grouped in folders (Liferea, Thunderbird, FreshRSS and similar exports) and recreates the folders; feeds you already have are skipped, and the result or the reason for a failure is shown in the status line
 - Google Reader-compatible source support, including FreshRSS
 - Background refresh on a configurable interval, with fetches queued rather than fired all at once
 - Optional retention: expire read articles after N days, never touching starred, summarized or unread ones

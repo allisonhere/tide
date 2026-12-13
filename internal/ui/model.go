@@ -227,6 +227,7 @@ type Model struct {
 
 	// Startup selection is deferred until FeedsLoadedMsg so feed-manager saves can select rows after reload. -allie
 	firstLoad           bool  // true until the initial FeedsLoadedMsg is processed
+	fetchImportedFeeds  bool  // set by an OPML import: fetch the new feeds on the next feed load
 	pendingSelectFeedID int64 // select this feed when FeedsLoadedMsg arrives
 	keys                KeyMap
 
@@ -693,6 +694,20 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmds = append(cmds, cmd)
 			}
 		}
+		// An OPML import adds feeds without fetching them; fetch those now
+		// rather than leaving them empty until the next refresh.
+		if m.fetchImportedFeeds {
+			m.fetchImportedFeeds = false
+			var fresh []db.Feed
+			for _, f := range m.feeds {
+				if f.Kind != "plugin" && !m.isRemoteFeed(f.ID) && f.LastFetched.IsZero() {
+					fresh = append(fresh, f)
+				}
+			}
+			if cmd := m.enqueueRefresh(fresh, false); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
 		if statusCmd != nil {
 			cmds = append(cmds, statusCmd)
 		}
@@ -922,15 +937,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.feedManager.busy = false
 		m.feedManager.busyMsg = ""
 		if msg.Err != nil {
+			// Stay on the import screen so the reason stays next to the path.
 			m.feedManager.statusMsg = fmt.Sprintf("IMPORT FAILED: %v", msg.Err)
 			m.setStatus(fmt.Sprintf("import failed: %v", msg.Err), true)
+			return m, m.clearStatusCmd()
 		}
 		m.feedManager = m.newFeedManager()
 		m.feedManager.mode = fmList
-		if msg.Err == nil {
-			m.setStatus(fmt.Sprintf("imported %d feeds", msg.Count), false)
-			m.feedManager.statusMsg = fmt.Sprintf("IMPORTED %d FEEDS", msg.Count)
-		}
+		summary := importSummary(msg)
+		m.setStatus(summary, false)
+		m.feedManager.statusMsg = strings.ToUpper(summary)
+		m.fetchImportedFeeds = msg.Count > 0
 		return m, tea.Batch(m.loadFeedsCmd(), m.clearStatusCmd())
 
 	case OPMLExportedMsg:
