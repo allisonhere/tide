@@ -130,6 +130,7 @@ type FeedManager struct {
 	collapsedFolders map[int64]bool
 	rows             []fmRow
 	cursor           int
+	listOffset       int // first list row on screen; see listScrollOffset
 	mode             fmMode
 	editTarget       int64 // 0 = new feed
 	folderEditTarget int64
@@ -1876,29 +1877,7 @@ func (fm *FeedManager) View(width, height int, styles Styles, icons bool) string
 	}
 	contentW := min(width, 74)
 	chrome := newManagerChrome(contentW, styles.Theme, styles.PlainUI)
-	status := ""
-	hints := ""
-
-	if fm.mode != fmList {
-		hints = fm.viewHints(contentW, chrome)
-	}
-
-	if fm.statusMsg != "" {
-		status = chrome.statusBar.Render(truncate(strings.ToUpper(strings.ReplaceAll(fm.statusMsg, "\n", " ")), max(1, contentW-4)))
-	}
-
-	statusH, hintsH := 0, 0
-	if status != "" {
-		statusH = lipgloss.Height(status)
-	}
-	if hints != "" {
-		hintsH = lipgloss.Height(hints)
-	}
-	spacerH := 1
-	bodyH := max(1, height-spacerH-statusH-hintsH)
-	if fm.mode == fmList {
-		bodyH = max(1, bodyH-lipgloss.Height(fm.viewListActions(contentW, chrome)))
-	}
+	status, hints, bodyH := fm.layout(contentW, height, chrome)
 	body := fm.viewSplit(contentW, bodyH, chrome, styles, icons)
 
 	spacer := lipgloss.NewStyle().Background(chrome.baseBg).Width(contentW).Render("")
@@ -1911,6 +1890,45 @@ func (fm *FeedManager) View(width, height int, styles Styles, icons bool) string
 	}
 
 	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+}
+
+// layout renders the status and hint rows and returns them with the height
+// left for the split body.
+func (fm FeedManager) layout(contentW, height int, chrome managerChrome) (status, hints string, bodyH int) {
+	if fm.mode != fmList {
+		hints = fm.viewHints(contentW, chrome)
+	}
+	if fm.statusMsg != "" {
+		status = chrome.statusBar.Render(truncate(strings.ToUpper(strings.ReplaceAll(fm.statusMsg, "\n", " ")), max(1, contentW-4)))
+	}
+
+	statusH, hintsH := 0, 0
+	if status != "" {
+		statusH = lipgloss.Height(status)
+	}
+	if hints != "" {
+		hintsH = lipgloss.Height(hints)
+	}
+	spacerH := 1
+	bodyH = max(1, height-spacerH-statusH-hintsH)
+	if fm.mode == fmList {
+		bodyH = max(1, bodyH-lipgloss.Height(fm.viewListActions(contentW, chrome)))
+	}
+	return status, hints, bodyH
+}
+
+// listScrollOffset is the first list row to draw in a View(width, height):
+// the stored offset, moved only as far as needed to keep the cursor visible.
+func (fm FeedManager) listScrollOffset(width, height int, styles Styles) int {
+	contentW := min(width, 74)
+	_, _, bodyH := fm.layout(contentW, height, newManagerChrome(contentW, styles.Theme, styles.PlainUI))
+	return fm.scrollOffsetFor(bodyH)
+}
+
+// scrollOffsetFor works out the offset for a list pane paneH rows tall, one
+// of which is the section label.
+func (fm FeedManager) scrollOffsetFor(paneH int) int {
+	return scrollWindow(fm.listOffset, fm.cursor, len(fm.managerRows()), paneH-1)
 }
 
 func (fm FeedManager) viewSplit(width, height int, chrome managerChrome, styles Styles, icons bool) string {
@@ -1937,7 +1955,10 @@ func (fm FeedManager) viewListPane(width, height int, chrome managerChrome, styl
 		return lipgloss.NewStyle().Width(width).Height(height).Background(chrome.baseBg).Render(section)
 	}
 	listRows := make([]string, 0, len(rows))
-	for i, row := range rows {
+	offset := fm.scrollOffsetFor(height)
+	end := min(len(rows), offset+max(1, height-1))
+	for i := offset; i < end; i++ {
+		row := rows[i]
 		switch row.kind {
 		case fmRowFolder:
 			folder := fm.folderByID(row.folderID)

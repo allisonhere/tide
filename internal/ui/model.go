@@ -114,6 +114,7 @@ type Model struct {
 	folders          []db.Folder
 	sidebarRows      []sidebarRow
 	sidebarCursor    int
+	sidebarOffset    int // first sidebar row on screen; see sidebarScrollOffset
 	collapsedFolders map[int64]bool
 	// savedCount backs the Saved row's badge. It is refreshed with the feed
 	// list and adjusted in place on each star toggle so the badge does not
@@ -396,6 +397,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				mm.setViewportArticle(mm.filteredArticles[mm.articleCursor])
 			}
 		}
+	}
+	mm.sidebarOffset = mm.sidebarScrollOffset()
+	if mm.overlay == overlayFeedManager {
+		winW, winH := mm.feedManagerSize()
+		mm.feedManager.listOffset = mm.feedManager.listScrollOffset(winW, winH, mm.styles)
 	}
 	mm.syncImageMetaLayout()
 	return mm.drainImageCmd(cmd)
@@ -2044,7 +2050,10 @@ func (m Model) renderFeedsPane() string {
 		rows = append(rows, m.renderPaneHeader(paneFeeds, "Feeds", focused, innerW))
 	}
 
-	for i, row := range m.sidebarRows {
+	offset := m.sidebarScrollOffset()
+	end := min(len(m.sidebarRows), offset+m.sidebarRowsVisible())
+	for i := offset; i < end; i++ {
+		row := m.sidebarRows[i]
 		selected := i == m.sidebarCursor
 		switch row.kind {
 		case rowKindSaved:
@@ -3062,8 +3071,7 @@ func (m Model) renderOverlay(base string) string {
 		box = m.renderThemePicker(winW, winH)
 
 	case overlayFeedManager:
-		winW := min(m.width-4, 74)
-		winH := min(m.height-4, 40)
+		winW, winH := m.feedManagerSize()
 		chrome := newManagerChrome(winW, m.styles.Theme, m.styles.PlainUI)
 		m.feedManager.collapsedFolders = m.collapsedFolders
 		inner := m.feedManager.View(winW, winH, m.styles, m.iconsEnabled())
@@ -5558,6 +5566,42 @@ func (m Model) feedsPaneContentWidth() int {
 }
 func (m Model) feedsPaneContentHeight() int {
 	return max(1, m.mainHeight()-2*m.paneBorderSize())
+}
+
+// sidebarRowsVisible is how many sidebar rows fit in the feeds pane, after
+// the optional header and the footer line.
+func (m Model) sidebarRowsVisible() int {
+	n := m.feedsPaneContentHeight() - 1
+	if m.cfg.Display.ShowPaneHeaders {
+		n--
+	}
+	return max(1, n)
+}
+
+// sidebarScrollOffset is the first sidebar row to draw: the stored offset,
+// moved only as far as needed to keep the cursor on screen.
+func (m Model) sidebarScrollOffset() int {
+	return scrollWindow(m.sidebarOffset, m.sidebarCursor, len(m.sidebarRows), m.sidebarRowsVisible())
+}
+
+// feedManagerSize is the inner size of the feed manager overlay.
+func (m Model) feedManagerSize() (int, int) {
+	return min(m.width-4, 74), min(m.height-4, 40)
+}
+
+// scrollWindow returns the first row of a visible-row window over total rows
+// that contains cursor, starting from offset and scrolling as little as
+// possible so the list does not jump while the cursor moves inside it.
+func scrollWindow(offset, cursor, total, visible int) int {
+	if visible <= 0 || total <= visible {
+		return 0
+	}
+	if cursor < offset {
+		offset = cursor
+	} else if cursor >= offset+visible {
+		offset = cursor - visible + 1
+	}
+	return clamp(offset, 0, total-visible)
 }
 
 // articlesPaneContentWidth is the width of one article row. Borderless panes
