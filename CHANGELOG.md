@@ -5,6 +5,12 @@ bundled into the app: Settings → Changelog.
 
 ## Unreleased
 
+### Fixed
+
+- Security updates: Tide is now built with Go 1.26.12, and its HTML parsing and decompression
+  libraries are updated. The old versions had known flaws that a malicious feed or web page could use
+  to hang Tide or exhaust its memory.
+
 ## v1.4.1
 
 ### Added
