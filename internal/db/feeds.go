@@ -8,18 +8,23 @@ import (
 )
 
 type Feed struct {
-	Kind        string
-	PluginID    string
-	SourceKey   string
-	Active      bool
-	ID          int64
-	URL         string
-	Title       string
-	Description string
-	FaviconURL  string
-	LastFetched time.Time
-	UnreadCount int64
-	FolderID    int64
+	Kind      string
+	PluginID  string
+	SourceKey string
+	Active    bool
+	// Paused stops background and bulk refreshes of this feed. FolderPaused
+	// is the same flag inherited from the feed's folder; RefreshPaused
+	// combines them.
+	Paused       bool
+	FolderPaused bool
+	ID           int64
+	URL          string
+	Title        string
+	Description  string
+	FaviconURL   string
+	LastFetched  time.Time
+	UnreadCount  int64
+	FolderID     int64
 }
 
 type Folder struct {
@@ -27,11 +32,17 @@ type Folder struct {
 	Name     string
 	Position int
 	Color    string
+	Paused   bool
 }
+
+// RefreshPaused reports whether bulk refreshes should skip the feed, because
+// it or its folder is paused.
+func (f Feed) RefreshPaused() bool { return f.Paused || f.FolderPaused }
 
 func (db *DB) ListFeeds() ([]Feed, error) {
 	rows, err := db.Query(`
 		SELECT f.id, f.url, COALESCE(NULLIF(f.custom_title, ''), f.title), f.description, f.favicon_url, f.last_fetched, f.folder_id, f.kind,f.plugin_id,f.source_key,
+		       f.paused, COALESCE((SELECT paused FROM folders WHERE id=f.folder_id),0),
  CASE WHEN f.kind='rss' THEN 1 ELSE COALESCE((SELECT enabled FROM plugin_installations WHERE id=f.plugin_id),0) END,
 		       COUNT(CASE WHEN a.read = 0 THEN 1 END) AS unread_count
 		FROM feeds f
@@ -49,7 +60,7 @@ func (db *DB) ListFeeds() ([]Feed, error) {
 		var f Feed
 		var lastFetched int64
 		var folderID sql.NullInt64
-		if err := rows.Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.Kind, &f.PluginID, &f.SourceKey, &f.Active, &f.UnreadCount); err != nil {
+		if err := rows.Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.Kind, &f.PluginID, &f.SourceKey, &f.Paused, &f.FolderPaused, &f.Active, &f.UnreadCount); err != nil {
 			return nil, err
 		}
 		f.LastFetched = time.Unix(lastFetched, 0)
@@ -69,8 +80,8 @@ func (db *DB) GetFeed(id int64) (Feed, error) {
 	var lastFetched int64
 	var folderID sql.NullInt64
 	err := db.QueryRow(
-		`SELECT id, url, COALESCE(NULLIF(custom_title, ''), title), description, favicon_url, last_fetched, folder_id,kind,plugin_id,source_key,CASE WHEN kind='rss' THEN 1 ELSE COALESCE((SELECT enabled FROM plugin_installations WHERE id=feeds.plugin_id),0) END FROM feeds WHERE id = ?`, id,
-	).Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.Kind, &f.PluginID, &f.SourceKey, &f.Active)
+		`SELECT id, url, COALESCE(NULLIF(custom_title, ''), title), description, favicon_url, last_fetched, folder_id,kind,plugin_id,source_key,paused,COALESCE((SELECT paused FROM folders WHERE id=feeds.folder_id),0),CASE WHEN kind='rss' THEN 1 ELSE COALESCE((SELECT enabled FROM plugin_installations WHERE id=feeds.plugin_id),0) END FROM feeds WHERE id = ?`, id,
+	).Scan(&f.ID, &f.URL, &f.Title, &f.Description, &f.FaviconURL, &lastFetched, &folderID, &f.Kind, &f.PluginID, &f.SourceKey, &f.Paused, &f.FolderPaused, &f.Active)
 	if err != nil {
 		return Feed{}, err
 	}
@@ -135,7 +146,7 @@ func (db *DB) DeleteFeed(id int64) error {
 
 func (db *DB) ListFolders() ([]Folder, error) {
 	rows, err := db.Query(`
-		SELECT id, name, position, color
+		SELECT id, name, position, color, paused
 		FROM folders
 		ORDER BY position, name COLLATE NOCASE
 	`)
@@ -147,7 +158,7 @@ func (db *DB) ListFolders() ([]Folder, error) {
 	var folders []Folder
 	for rows.Next() {
 		var f Folder
-		if err := rows.Scan(&f.ID, &f.Name, &f.Position, &f.Color); err != nil {
+		if err := rows.Scan(&f.ID, &f.Name, &f.Position, &f.Color, &f.Paused); err != nil {
 			return nil, err
 		}
 		folders = append(folders, f)
@@ -243,5 +254,18 @@ func (db *DB) SetFeedFolder(feedID, folderID int64) error {
 
 func (db *DB) ReorderFolder(id int64, position int) error {
 	_, err := db.Exec(`UPDATE folders SET position = ? WHERE id = ?`, position, id)
+	return err
+}
+
+// SetFeedPaused pauses or resumes background and bulk refreshes of a feed.
+func (db *DB) SetFeedPaused(id int64, paused bool) error {
+	_, err := db.Exec(`UPDATE feeds SET paused = ? WHERE id = ?`, paused, id)
+	return err
+}
+
+// SetFolderPaused pauses or resumes every feed in a folder. Each feed keeps
+// its own flag, so resuming the folder restores whatever the feeds had.
+func (db *DB) SetFolderPaused(id int64, paused bool) error {
+	_, err := db.Exec(`UPDATE folders SET paused = ? WHERE id = ?`, paused, id)
 	return err
 }

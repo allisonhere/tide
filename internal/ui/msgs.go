@@ -54,6 +54,16 @@ type FolderSavedMsg struct {
 	Folder db.Folder
 	Err    error
 }
+
+// FeedPauseToggledMsg reports a feed (FeedID) or folder (FolderID) whose
+// background refresh was paused or resumed.
+type FeedPauseToggledMsg struct {
+	FeedID   int64
+	FolderID int64
+	Name     string
+	Paused   bool
+	Err      error
+}
 type FolderDeletedMsg struct {
 	FolderID int64
 	Err      error

@@ -1,10 +1,21 @@
-# Status — 2026-12-13
+# Status — 2026-12-15
 
-## Current branch: main
+## Current branch: feed-pause
 
-Latest release: v1.4.1. Nothing on main is unreleased.
+Latest release: v1.4.3. Feed pausing (#18) is on `feed-pause` and not yet released.
 
 ## What's working
+
+### Unreleased
+- **Feed pausing** (#18; `db.SetFeedPaused` / `SetFolderPaused`, `FeedManager.pauseFeedCmd` /
+  `pauseFolderCmd`): `p` in the feed manager. Database schema 19 adds `paused` to `feeds` and
+  `folders`; `Feed.RefreshPaused` combines a feed's own flag with its folder's. Bulk refreshes skip
+  paused feeds in `Model.enqueueRefresh` and `refresh.All`; `f` on a single feed bypasses the queue
+  and still fetches it.
+
+### v1.4.3
+- **List scrolling** (#17; `scrollWindow` in `internal/ui/model.go`): the feeds pane and the feed
+  manager list draw only the rows that fit and follow the cursor.
 
 ### v1.4.1
 - **OPML** (`internal/opml`, `FeedManager.importCmd` / `exportCmd`): import walks nested outlines
@@ -89,7 +100,8 @@ Latest release: v1.4.1. Nothing on main is unreleased.
 ## Known issues / next up
 - When cutting a release: `deploy.conf` sets `RELEASE_NOTES="generated"`, so neither `./deploy.sh`
   nor `./release.sh` rolls the changelog heading: move entries from **Unreleased** to a version
-  heading by hand (v1.4.0 shipped without this; fixed in v1.4.1)
+  heading by hand (v1.4.0, v1.4.2 and v1.4.3 shipped without this;
+  their notes were added afterwards)
 - `tide-bin` on the AUR is published separately with `./deploy.sh` → **AUR → Publish tide-bin**
 - Merged views (All Unread, folders) and mute keywords cover local feeds only. Google Reader /
   FreshRSS feeds are fetched live per feed and never stored, so they appear only under their own

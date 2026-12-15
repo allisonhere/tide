@@ -70,7 +70,7 @@ func (db *DB) init() error {
 
 // latestSchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. Bump it whenever a new migration block is added below.
-const latestSchemaVersion = 18
+const latestSchemaVersion = 19
 
 // migrateSchema applies incremental ALTER TABLE migrations tracked by
 // PRAGMA user_version so they are applied exactly once.
@@ -355,6 +355,21 @@ func (db *DB) migrateSchema() error {
 		}
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+	}
+
+	if version < 19 {
+		for _, stmt := range []string{
+			`ALTER TABLE feeds ADD COLUMN paused INTEGER NOT NULL DEFAULT 0`,
+			`ALTER TABLE folders ADD COLUMN paused INTEGER NOT NULL DEFAULT 0`,
+			`PRAGMA user_version=19`,
+		} {
+			if _, err := db.Exec(stmt); err != nil {
+				if strings.HasPrefix(stmt, "ALTER TABLE") && strings.Contains(err.Error(), "duplicate column") {
+					continue
+				}
+				return err
+			}
 		}
 	}
 

@@ -939,6 +939,36 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.feedManager.statusMsg = "DELETED FOLDER"
 		return m, tea.Batch(m.loadFeedsCmd(), m.clearStatusCmd())
 
+	case FeedPauseToggledMsg:
+		if msg.Err != nil {
+			m.feedManager.statusMsg = fmt.Sprintf("PAUSE FAILED: %v", msg.Err)
+			m.setStatus(fmt.Sprintf("pause failed: %v", msg.Err), true)
+			return m, m.clearStatusCmd()
+		}
+		verb := "resumed"
+		if msg.Paused {
+			verb = "paused"
+		}
+		// Patch the open list in place so the cursor and mode stay put; the
+		// reload below brings the main sidebar up to date.
+		for i := range m.feedManager.feeds {
+			f := &m.feedManager.feeds[i]
+			switch {
+			case msg.FeedID != 0 && f.ID == msg.FeedID:
+				f.Paused = msg.Paused
+			case msg.FolderID != 0 && f.FolderID == msg.FolderID:
+				f.FolderPaused = msg.Paused
+			}
+		}
+		for i := range m.feedManager.folders {
+			if msg.FolderID != 0 && m.feedManager.folders[i].ID == msg.FolderID {
+				m.feedManager.folders[i].Paused = msg.Paused
+			}
+		}
+		m.feedManager.statusMsg = strings.ToUpper(fmt.Sprintf("%s refresh: %s", verb, msg.Name))
+		m.setStatus(fmt.Sprintf("%s refresh: %s", verb, msg.Name), false)
+		return m, tea.Batch(m.loadFeedsCmd(), m.clearStatusCmd())
+
 	case OPMLImportedMsg:
 		m.feedManager.busy = false
 		m.feedManager.busyMsg = ""
@@ -5039,6 +5069,26 @@ func (m Model) statusLine(left, right string) string {
 	return m.padRightWithStatusBarBG(left, leftW) + m.statusBarSpaceFill(gap) + right
 }
 
+// pausedMarker tags a feed or folder whose background refresh is paused. It
+// rides in the badge slot so a long title cannot truncate it away.
+const pausedMarker = "paused"
+
+func joinBadge(mark, badge string) string {
+	if badge == "" {
+		return mark
+	}
+	return mark + " " + badge
+}
+
+func (m Model) folderPaused(folderID int64) bool {
+	for _, folder := range m.folders {
+		if folder.ID == folderID {
+			return folder.Paused
+		}
+	}
+	return false
+}
+
 func renderFeedRow(prefix, title, badge string, width int) string {
 	prefixW := lipgloss.Width(prefix)
 	badgeW := lipgloss.Width(badge)
@@ -5247,7 +5297,13 @@ func (m Model) renderFolderHeader(folderID int64, selected bool, width int) stri
 	}
 	badge := ""
 	if unread := m.folderUnreadCount(folderID); unread > 0 {
-		badge = m.folderBadgeStyle(folderID, selected).Render(fmt.Sprintf("(%d)", unread))
+		badge = fmt.Sprintf("(%d)", unread)
+	}
+	if m.folderPaused(folderID) {
+		badge = joinBadge(pausedMarker, badge)
+	}
+	if badge != "" {
+		badge = m.folderBadgeStyle(folderID, selected).Render(badge)
 	}
 	row := renderFeedRow(icon, label, badge, width)
 	style := m.folderHeaderStyle(folderID, selected)
@@ -5257,7 +5313,14 @@ func (m Model) renderFolderHeader(folderID int64, selected bool, width int) stri
 func (m Model) renderSidebarFeedRow(feed db.Feed, selected bool, width int) string {
 	badge := ""
 	if feed.UnreadCount > 0 {
-		badge = m.feedBadgeStyle(feed, selected).Render(fmt.Sprintf("(%d)", feed.UnreadCount))
+		badge = fmt.Sprintf("(%d)", feed.UnreadCount)
+	}
+	// A feed paused only through its folder is covered by the folder's mark.
+	if feed.Paused {
+		badge = joinBadge(pausedMarker, badge)
+	}
+	if badge != "" {
+		badge = m.feedBadgeStyle(feed, selected).Render(badge)
 	}
 
 	prefix := "    "

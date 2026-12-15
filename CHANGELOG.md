@@ -5,6 +5,25 @@ bundled into the app: Settings → Changelog.
 
 ## Unreleased
 
+### Added
+
+- Pause a feed or a whole folder with `p` in the feed manager (#18). The background refresh, `F`,
+  `f` on a folder and `tide --refresh` skip it; `f` on the feed itself still fetches it. Paused
+  feeds and folders are marked `paused` in the feed list. A folder's pause covers feeds added to it
+  later, and resuming the folder leaves each feed's own setting as it was.
+
+## v1.4.3
+
+### Fixed
+
+- Feed lists taller than the window now scroll with the cursor, in the feeds pane and in the feed
+  manager. Before, they pushed the pane border and status bar off screen and the cursor moved out
+  of view (#17).
+
+## v1.4.2
+
+- A rebuild of v1.4.1 with no other changes.
+
 ## v1.4.1
 
 ### Added

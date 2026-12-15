@@ -77,10 +77,12 @@ func (m Model) dueFeeds(now time.Time) []db.Feed {
 // enqueueRefresh queues local feeds for fetching and starts as many as the
 // concurrency cap allows. Feeds already in flight or already queued are
 // skipped, so overlapping triggers (startup, F, the heartbeat) cannot stack
-// duplicate fetches for the same feed.
+// duplicate fetches for the same feed. Paused feeds are skipped too: every
+// bulk refresh comes through here, while f on a single feed fetches it
+// directly, so a paused feed can still be checked by hand.
 func (m *Model) enqueueRefresh(feeds []db.Feed, manual bool) tea.Cmd {
 	for _, f := range feeds {
-		if f.Kind == "plugin" || m.isRemoteFeed(f.ID) || m.refreshing[f.ID] || m.refreshQueued(f.ID) {
+		if f.Kind == "plugin" || f.RefreshPaused() || m.isRemoteFeed(f.ID) || m.refreshing[f.ID] || m.refreshQueued(f.ID) {
 			continue
 		}
 		m.refreshQueue = append(m.refreshQueue, refreshTarget{feedID: f.ID, url: f.URL, manual: manual})

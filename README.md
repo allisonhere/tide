@@ -133,6 +133,7 @@ Enter to restart, Esc to restart later.
 - Feed manager: add, edit, delete, import/export OPML. Import reads feeds grouped in folders (Liferea, Thunderbird, FreshRSS and similar exports) and recreates the folders; feeds you already have are skipped, and the result or the reason for a failure is shown in the status line
 - Google Reader-compatible source support, including FreshRSS
 - Background refresh on a configurable interval, with fetches queued rather than fired all at once
+- Pause a feed or a whole folder (`p` in the feed manager): bulk and background refreshes skip it, `f` on the feed still fetches it
 - Optional retention: expire read articles after N days, never touching starred, summarized or unread ones
 - Full-text search across stored local articles, including titles, content, and AI summaries
 - Vim-style visual selection in the content pane (`v` character-wise, `V` line-wise) with copy to clipboard (`c` / `y`), plus `L` to copy an article's link
@@ -260,7 +261,7 @@ Tide also runs without opening the reader:
 
 | Flag | Does |
 | --- | --- |
-| `tide --refresh` | Refresh every local feed, print `refreshed N feeds, M new, K failed`, exit |
+| `tide --refresh` | Refresh every local feed that is not [paused](#pausing-feeds), print `refreshed N feeds, M new, K failed`, exit |
 | `tide --unread-count` | Print the number of unread articles |
 | `tide --bar` | Print unread status as status-bar JSON (below) |
 | `tide --safe-mode` | Open the reader without starting installed plugins |
@@ -345,6 +346,17 @@ https://example.com/FreshRSS/p/api/greader.php
 
 Saved Google Reader credentials are stored in `~/.config/rss/config.toml` under `[source]`. Treat this file like a secret (it can contain passwords and API keys). Local folder assignments and remote-feed prefs are stored in Tide’s SQLite database.
 
+### Pausing feeds
+
+Select a local feed or a folder in the feed manager and press **`p`** to pause it; press **`p`** again to resume.
+
+- Paused feeds are skipped by the background refresh, `F`, `f` on a folder or **All Unread**, and `tide --refresh`
+- `f` on the paused feed itself still fetches it once, without resuming it
+- Articles you already have stay readable
+- Pausing a folder covers every feed in it, including feeds added later. Each feed keeps its own setting, so resuming the folder does not resume a feed you paused separately
+- The feed list marks paused feeds and folders `paused`; a feed paused only by its folder shows that in the feed manager's details
+- Google Reader feeds cannot be paused. Plugin feeds stop when you disable their plugin
+
 ## Settings
 
 Open settings with `S`.
@@ -389,7 +401,7 @@ Feed options, grouped as **Omarchy bar**, **Refresh**, **Library** and **Filteri
   disables it, leaving the startup fetch and `f` / `F`. Fetching is queued at
   four feeds at a time, and each feed's stored last-fetched time decides when it
   is due, so feeds spread themselves across the interval instead of moving in
-  lockstep
+  lockstep. To stop only some feeds, [pause them](#pausing-feeds)
 - **Delete read after (days):** retention. `0` keeps everything (the default).
   Starred articles, articles with a saved AI summary, and unread articles are
   never deleted at any age, and neither are articles a feed served without a
@@ -800,7 +812,7 @@ When `Display → Actionable article links` is enabled, the content pane renders
 | Key | Action |
 |-----|--------|
 | `f` | Refresh the selected feed, or a folder's feeds, or every local feed from All Unread |
-| `F` / `I` | Refresh every feed, due or not |
+| `F` / `I` | Refresh every feed that is not paused, due or not |
 | `m` | Feed manager |
 | `a` | Add a feed or GReader source from anywhere |
 
@@ -808,6 +820,9 @@ Feeds also refresh on their own; see **Settings → Feeds → Refresh every
 (minutes)**. Manual and background fetches share one queue, capped at four at a
 time, so pressing `F` during a background refresh cannot stack duplicate fetches
 for the same feed.
+
+Paused feeds are skipped by all of these except `f` on the feed itself; see
+[Pausing feeds](#pausing-feeds).
 
 ### Feed Manager
 | Key | Action |
@@ -820,6 +835,7 @@ for the same feed.
 | `d` | Delete selected local feed |
 | `i` | Import OPML |
 | `x` | Export OPML |
+| `p` | Pause or resume refreshing the selected local feed or folder |
 
 ### App
 | Key | Action |
