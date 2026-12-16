@@ -12,6 +12,13 @@ bundled into the app: Settings → Changelog.
   feeds and folders are marked `paused` in the feed list. A folder's pause covers feeds added to it
   later, and resuming the folder leaves each feed's own setting as it was.
 
+### Fixed
+
+- **Security updates.** Tide is now built with Go 1.26.12, which fixes known vulnerabilities in
+  Go's standard library. The HTML parser (`golang.org/x/net`, used to read articles), the
+  gzip and brotli decompressors (`klauspost/compress`, `andybalholm/brotli`) and the SSH/crypto
+  libraries are updated for the same reason.
+
 ## v1.4.3
 
 ### Fixed

@@ -32,6 +32,15 @@ jobs:
       - name: Test
         run: go test ./...
 
+      # The Go version comes from go.mod, the same as the release build, so
+      # this catches standard library fixes the pinned version is missing.
+      # Install, then run: `go run ...@latest` can switch to a newer Go and
+      # scan that standard library instead of the one releases ship.
+      - name: Vulnerability scan
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
       # Windows ships as a cross-compiled zip, so make sure it still builds.
       - name: Vet for Windows
         env:
