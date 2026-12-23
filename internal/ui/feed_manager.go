@@ -1130,6 +1130,33 @@ func (fm FeedManager) updateList(msg tea.KeyMsg, keys KeyMap) (FeedManager, tea.
 			fm.focusMove(*f)
 		}
 
+	case keyMatches(msg, keys.Pause):
+		if !fm.editable() {
+			fm.setBrowseOnlyStatus()
+			return fm, nil
+		}
+		row := fm.selectedRow()
+		if row == nil {
+			return fm, nil
+		}
+		if row.kind == fmRowFolder {
+			if folder := fm.selectedFolder(); folder != nil {
+				return fm, fm.pauseFolderCmd(*folder)
+			}
+			return fm, nil
+		}
+		if f := fm.selectedFeedRow(); f != nil {
+			if fm.feedIsRemote(f) {
+				fm.setRemoteBrowseOnlyStatus()
+				return fm, nil
+			}
+			if f.Kind == "plugin" {
+				fm.statusMsg = "PLUGIN FEEDS ARE PAUSED BY DISABLING THE PLUGIN"
+				return fm, nil
+			}
+			return fm, fm.pauseFeedCmd(*f)
+		}
+
 	case keyMatches(msg, keys.Import):
 		if !fm.editable() {
 			fm.setBrowseOnlyStatus()
@@ -1692,6 +1719,26 @@ func (fm *FeedManager) moveCmd(feedID, folderID int64) tea.Cmd {
 	}
 }
 
+// pauseFeedCmd flips a feed's refresh pause.
+func (fm *FeedManager) pauseFeedCmd(f db.Feed) tea.Cmd {
+	database := fm.db
+	paused := !f.Paused
+	return func() tea.Msg {
+		err := database.SetFeedPaused(f.ID, paused)
+		return FeedPauseToggledMsg{FeedID: f.ID, Name: f.Title, Paused: paused, Err: err}
+	}
+}
+
+// pauseFolderCmd flips a folder's refresh pause, which covers every feed in it.
+func (fm *FeedManager) pauseFolderCmd(folder db.Folder) tea.Cmd {
+	database := fm.db
+	paused := !folder.Paused
+	return func() tea.Msg {
+		err := database.SetFolderPaused(folder.ID, paused)
+		return FeedPauseToggledMsg{FolderID: folder.ID, Name: folder.Name, Paused: paused, Err: err}
+	}
+}
+
 func (fm *FeedManager) saveFolderCmd() tea.Cmd {
 	folderID := fm.folderEditTarget
 	name := strings.TrimSpace(fm.titleInput.Value())
@@ -1965,14 +2012,15 @@ func (fm FeedManager) viewListPane(width, height int, chrome managerChrome, styl
 			if folder == nil {
 				continue
 			}
-			label := strings.ToUpper(truncate(unescapeDisplayText(folder.Name), max(8, width-6)))
-			listRows = append(listRows, renderManagerFolderRow(width, label, folder.Color, fm.collapsedFolders[folder.ID], chrome, styles, i == fm.cursor, icons))
+			collapsed := fm.collapsedFolders[folder.ID]
+			nameW := width - 2 - lipgloss.Width(managerFolderMarker(chrome, icons, collapsed))
+			label := managerRowLabel(folder.Name, folder.Paused, nameW, chrome.plainUI)
+			listRows = append(listRows, renderManagerFolderRow(width, label, folder.Color, collapsed, chrome, styles, i == fm.cursor, icons))
 		case fmRowFeed:
 			feed := fm.feedByID(row.feedID)
 			if feed == nil {
 				continue
 			}
-			title := strings.ToUpper(truncate(unescapeDisplayText(feed.Title), max(8, width-6)))
 			nested := false
 			last := false
 			if feed.FolderID != 0 {
@@ -1991,6 +2039,8 @@ func (fm FeedManager) viewListPane(width, height int, chrome managerChrome, styl
 					}
 				}
 			}
+			nameW := width - 2 - lipgloss.Width(managerFeedMarker(chrome, icons, nested, last))
+			title := managerRowLabel(feed.Title, feed.Paused, nameW, chrome.plainUI)
 			if i == fm.cursor {
 				label := managerFeedMarker(chrome, icons, nested, last) + title
 				listRows = append(listRows, renderManagerSelectedRow(width, label, chrome, styles))
@@ -2020,6 +2070,9 @@ func (fm FeedManager) viewListDetails(width int, chrome managerChrome) string {
 				}
 				body := strings.ToUpper(truncate(unescapeDisplayText(folder.Name), max(8, width-4))) + "\n" +
 					fmt.Sprintf("FEEDS: %d\nUNREAD: %d\nCOLOR: %s", fm.folderFeedCount(folder.ID), fm.folderUnreadCount(folder.ID), colorName)
+				if fm.editable() {
+					body += "\n" + refreshStateLine(folder.Paused, false)
+				}
 				if scope, ok := fm.summaryScope(); ok {
 					body += "\n" + fm.summaryCoverageLine(scope)
 				}
@@ -2068,6 +2121,9 @@ func (fm FeedManager) viewListDetails(width int, chrome managerChrome) string {
 				body := sourceLine + "\nFOLDER: UNCATEGORIZED"
 				if folder := fm.folderByID(feed.FolderID); folder != nil {
 					body = sourceLine + "\nFOLDER: " + strings.ToUpper(unescapeDisplayText(folder.Name))
+				}
+				if feed.Kind != "plugin" {
+					body += "\n" + refreshStateLine(feed.Paused, feed.FolderPaused)
 				}
 				if scope, ok := fm.summaryScope(); ok {
 					body += "\n" + fm.summaryCoverageLine(scope)
@@ -2152,13 +2208,40 @@ func (fm FeedManager) viewListActions(width int, chrome managerChrome) string {
 		)
 	}
 	actions := renderManagerActionGroups(width, chrome,
-		[]string{"a", "add feed", "n", "add folder", "e", "edit", "v", "move", "d", "delete"},
+		[]string{"a", "add feed", "n", "add folder", "e", "edit", "v", "move", "p", "pause", "d", "delete"},
 		[]string{"i", "import", "x", "export", "esc", "back"},
 	)
 	if _, ok := fm.summaryScope(); ok {
 		return lipgloss.JoinVertical(lipgloss.Left, renderSoftHints(width, chrome, "shift+c", "summary coverage"), actions)
 	}
 	return actions
+}
+
+// managerRowLabel is a list row's upper-cased name fitted to nameW cells. A
+// paused row ends in a short mark that truncation never cuts off; the list is
+// narrow, and the details panel spells the state out.
+func managerRowLabel(name string, paused bool, nameW int, plain bool) string {
+	label := strings.ToUpper(unescapeDisplayText(name))
+	if !paused {
+		return truncate(label, max(1, nameW))
+	}
+	mark := " ‖"
+	if plain {
+		mark = " ||"
+	}
+	return truncate(label, max(1, nameW-lipgloss.Width(mark))) + mark
+}
+
+// refreshStateLine describes whether background refresh runs for a feed or
+// folder in the details panel.
+func refreshStateLine(paused, folderPaused bool) string {
+	switch {
+	case paused:
+		return "[P] REFRESH: PAUSED"
+	case folderPaused:
+		return "[P] REFRESH: PAUSED BY FOLDER"
+	}
+	return "[P] REFRESH: ON"
 }
 
 func (fm FeedManager) feedByID(id int64) *db.Feed {

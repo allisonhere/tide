@@ -20,7 +20,7 @@ The local managed-copy installer accepts only an explicit approval containing ex
 
 TideUI provides themes, panels, layout and workspace primitives. The extension UI model should map to these primitives where possible, with Lip Gloss as the cell styling layer. The public SDK must contain only protocol types and transport helpers, with no imports from Tide's `internal` packages.
 
-Later migrations add publications, group summaries and reading interests; the current schema version is 18.
+Later migrations add publications, group summaries, reading interests and feed pausing; the current schema version is 19.
 
 The host UI path is available from `P`, which opens Settings on its Plugins section. Management renders inline in that Settings pane, and a plugin-owned workspace draws in the same pane. It lists installed packages and runtime state, browses a configured registry and compatible updates, inspects published GitHub releases, and accepts local directories or ZIP files. It presents manifest permissions for `y` approval, and can enable, disable, update, roll back, or remove a package. Enter on an enabled plugin requests `view/render` asynchronously with `{width,height,theme}`. The reply is `{mode:"declarative",document:{version:1,root:...}}` or `{mode:"canvas",canvas:{width,height,runs:[...]}}`. The host validates and renders the payload. Key input is sent through `view/event` with `{key,width,height,theme}` before requesting a new frame. Escape leaves the plugin view, `S` opens Settings, and Ctrl+C quits. Resize triggers another render request. The original article cursor, list offset, and content viewport remain in the Bubble Tea model during a plugin view.
 

@@ -149,3 +149,17 @@ func TestGeneratedSourcesAreNotFetched(t *testing.T) {
 		t.Fatalf("generated source was fetched: %+v", summary)
 	}
 }
+
+// `tide --refresh` must leave paused feeds alone, whether the feed or its
+// folder is paused.
+func TestAllSkipsPausedFeeds(t *testing.T) {
+	database := openDB(t)
+	feeds := []db.Feed{
+		{ID: 1, URL: "https://paused.invalid", Kind: "rss", Paused: true},
+		{ID: 2, URL: "https://folder-paused.invalid", Kind: "rss", FolderPaused: true},
+	}
+	summary := All(database, feeds, 1, nil)
+	if summary.Feeds != 0 || len(summary.Failed) != 0 {
+		t.Fatalf("paused feeds were fetched: %+v", summary)
+	}
+}

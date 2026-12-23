@@ -5,11 +5,44 @@ bundled into the app: Settings → Changelog.
 
 ## Unreleased
 
+### Added
+
+- Folders stay collapsed or expanded across restarts, including Uncategorized. To start with every
+  folder expanded, turn off **Settings → Display → Remember collapsed folders**
+  (`display.remember_folders`). Suggested by @deutschem1 (#21).
+
 ### Fixed
 
-- Security updates: Tide is now built with Go 1.26.12, and its HTML parsing and decompression
-  libraries are updated. The old versions had known flaws that a malicious feed or web page could use
-  to hang Tide or exhaust its memory.
+- Opening a search result whose feed is in a collapsed Uncategorized group now expands the group
+  instead of saying the feed is no longer available.
+
+## v1.4.4
+
+### Added
+
+- Pause a feed or a whole folder with `p` in the feed manager (#18). The background refresh, `F`,
+  `f` on a folder and `tide --refresh` skip it; `f` on the feed itself still fetches it. Paused
+  feeds and folders are marked `paused` in the feed list. A folder's pause covers feeds added to it
+  later, and resuming the folder leaves each feed's own setting as it was.
+
+### Fixed
+
+- **Security updates.** Tide is now built with Go 1.26.12, which fixes known vulnerabilities in
+  Go's standard library. The HTML parser (`golang.org/x/net`, used to read articles), the
+  gzip and brotli decompressors (`klauspost/compress`, `andybalholm/brotli`) and the SSH/crypto
+  libraries are updated for the same reason.
+
+## v1.4.3
+
+### Fixed
+
+- Feed lists taller than the window now scroll with the cursor, in the feeds pane and in the feed
+  manager. Before, they pushed the pane border and status bar off screen and the cursor moved out
+  of view (#17).
+
+## v1.4.2
+
+- A rebuild of v1.4.1 with no other changes.
 
 ## v1.4.1
 

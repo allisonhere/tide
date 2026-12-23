@@ -152,12 +152,12 @@ type Summary struct {
 }
 
 // All refreshes feeds with at most workers fetches in flight, muting as Store
-// does. One feed's failure is recorded in the summary and does not stop the
-// rest.
+// does. Plugin sources and paused feeds are skipped. One feed's failure is
+// recorded in the summary and does not stop the rest.
 func All(database *db.DB, feeds []db.Feed, workers int, mute []string) Summary {
 	filtered := make([]db.Feed, 0, len(feeds))
 	for _, f := range feeds {
-		if f.Kind != "plugin" {
+		if f.Kind != "plugin" && !f.RefreshPaused() {
 			filtered = append(filtered, f)
 		}
 	}

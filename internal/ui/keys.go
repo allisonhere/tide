@@ -52,6 +52,7 @@ type KeyMap struct {
 	Import    key.Binding
 	Export    key.Binding
 	Move      key.Binding
+	Pause     key.Binding
 
 	// Overlay / input
 	Confirm   key.Binding
@@ -114,6 +115,7 @@ var DefaultKeys = KeyMap{
 	Import:    key.NewBinding(key.WithKeys("i"), key.WithHelp("i", "import OPML")),
 	Export:    key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "export OPML")),
 	Move:      key.NewBinding(key.WithKeys("v"), key.WithHelp("v", "move to folder")),
+	Pause:     key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "pause/resume refresh")),
 
 	Confirm:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "confirm")),
 	Cancel:    key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),

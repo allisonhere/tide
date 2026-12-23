@@ -47,6 +47,7 @@ const (
 	sfMarkReadOnFocus
 	sfFocusLine
 	sfDefaultUnreadOnly
+	sfRememberFolders
 	sfActionableLinks
 	sfFilterLinks
 	sfArticleImages
@@ -228,6 +229,7 @@ type Settings struct {
 	wrapArticleTitle     bool
 	articleImages        bool
 	confirmQuit          bool
+	rememberFolders      bool
 	layoutDensityIdx     int // 0 = comfortable, 1 = compact
 	readingWidthInput    textinput.Model
 	browserInput         textinput.Model
@@ -339,6 +341,7 @@ func newSettings(cfg config.Config, updateState settingsUpdateState) Settings {
 		wrapListTitles:       cfg.Display.WrapListTitles,
 		wrapArticleTitle:     cfg.Display.WrapArticleTitle,
 		confirmQuit:          cfg.Display.ConfirmQuit,
+		rememberFolders:      cfg.Display.RememberFolders,
 		layoutDensityIdx:     layoutIdx,
 		readingWidthInput:    mkInput(strconv.Itoa(cfg.Display.ReadingWidth), "0 (no limit)", false),
 		browserInput:         mkInput(cfg.Display.Browser, "xdg-open", false),
@@ -414,6 +417,7 @@ func (s Settings) ApplyTo(cfg config.Config) config.Config {
 	cfg.Display.WrapListTitles = s.wrapListTitles
 	cfg.Display.WrapArticleTitle = s.wrapArticleTitle
 	cfg.Display.ConfirmQuit = s.confirmQuit
+	cfg.Display.RememberFolders = s.rememberFolders
 	if w, err := strconv.Atoi(strings.TrimSpace(s.readingWidthInput.Value())); err == nil {
 		cfg.Display.ReadingWidth = max(0, w)
 	}
@@ -677,7 +681,7 @@ func (s Settings) sectionFields(section settingsSection) []settingsField {
 		return append(fields,
 			sfShowPaneHeaders, sfShowPaneBorders, sfPaneCorners, sfShadow,
 			sfReadingWidth, sfFocusLine, sfActionableLinks, sfFilterLinks, sfArticleImages, sfWrapListTitles, sfWrapArticleTitle,
-			sfDefaultUnreadOnly, sfMarkReadOnOpen, sfMarkReadOnFocus, sfBrowser, sfConfirmQuit)
+			sfDefaultUnreadOnly, sfRememberFolders, sfMarkReadOnOpen, sfMarkReadOnFocus, sfBrowser, sfConfirmQuit)
 	case ssFeeds:
 		fields := []settingsField{sfBackToSections}
 		if s.omarchyBarAvailable {
@@ -1243,6 +1247,15 @@ func (s Settings) Update(msg tea.Msg, keys KeyMap) (Settings, tea.Cmd, bool) {
 			s.setFocusedField(s.prevField())
 		}
 
+	case sfRememberFolders:
+		if keyMatches(key, keys.Space) || keyMatches(key, keys.Enter) {
+			s.rememberFolders = !s.rememberFolders
+		} else if keyMatches(key, keys.Down) {
+			s.setFocusedField(s.nextField())
+		} else if keyMatches(key, keys.Up) {
+			s.setFocusedField(s.prevField())
+		}
+
 	case sfActionableLinks:
 		if keyMatches(key, keys.Space) || keyMatches(key, keys.Enter) {
 			s.actionableLinks = !s.actionableLinks
@@ -1640,6 +1653,7 @@ func (s Settings) viewSectionBody(width int, chrome managerChrome) settingsSecti
 		b.addToggle("Wrap article title", s.wrapArticleTitle, sfWrapArticleTitle)
 		b.addGroup("Behavior")
 		b.addToggle("Default to unread only", s.defaultUnreadOnly, sfDefaultUnreadOnly)
+		b.addToggle("Remember collapsed folders", s.rememberFolders, sfRememberFolders)
 		b.addToggle("Mark read on open", s.markReadOnOpen, sfMarkReadOnOpen)
 		b.addToggle("Mark read on focus", s.markReadOnFocus, sfMarkReadOnFocus)
 		b.addInput("Browser command", s.browserInput, sfBrowser)

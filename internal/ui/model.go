@@ -311,6 +311,13 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 			coverages = stored
 		}
 	}
+	collapsed := map[int64]bool{}
+	if database != nil && cfg.Display.RememberFolders {
+		// On failure every folder starts expanded.
+		if stored, err := database.CollapsedFolders(); err == nil {
+			collapsed = stored
+		}
+	}
 
 	m := Model{
 		db:                    database,
@@ -328,7 +335,7 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 		searchInput:           si,
 		spinner:               sp,
 		refreshing:            make(map[int64]bool),
-		collapsedFolders:      map[int64]bool{},
+		collapsedFolders:      collapsed,
 		mdConverter:           md.NewConverter("", true, nil),
 		greaderStreams:        map[int64]string{},
 		firstLoad:             true,
@@ -939,6 +946,36 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.feedManager.statusMsg = "DELETED FOLDER"
 		return m, tea.Batch(m.loadFeedsCmd(), m.clearStatusCmd())
 
+	case FeedPauseToggledMsg:
+		if msg.Err != nil {
+			m.feedManager.statusMsg = fmt.Sprintf("PAUSE FAILED: %v", msg.Err)
+			m.setStatus(fmt.Sprintf("pause failed: %v", msg.Err), true)
+			return m, m.clearStatusCmd()
+		}
+		verb := "resumed"
+		if msg.Paused {
+			verb = "paused"
+		}
+		// Patch the open list in place so the cursor and mode stay put; the
+		// reload below brings the main sidebar up to date.
+		for i := range m.feedManager.feeds {
+			f := &m.feedManager.feeds[i]
+			switch {
+			case msg.FeedID != 0 && f.ID == msg.FeedID:
+				f.Paused = msg.Paused
+			case msg.FolderID != 0 && f.FolderID == msg.FolderID:
+				f.FolderPaused = msg.Paused
+			}
+		}
+		for i := range m.feedManager.folders {
+			if msg.FolderID != 0 && m.feedManager.folders[i].ID == msg.FolderID {
+				m.feedManager.folders[i].Paused = msg.Paused
+			}
+		}
+		m.feedManager.statusMsg = strings.ToUpper(fmt.Sprintf("%s refresh: %s", verb, msg.Name))
+		m.setStatus(fmt.Sprintf("%s refresh: %s", verb, msg.Name), false)
+		return m, tea.Batch(m.loadFeedsCmd(), m.clearStatusCmd())
+
 	case OPMLImportedMsg:
 		m.feedManager.busy = false
 		m.feedManager.busyMsg = ""
@@ -1318,7 +1355,8 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case keyMatches(msg, m.keys.Enter):
 		if m.focused == paneFeeds && m.toggleSelectedFolder() {
-			return m, nil
+			cmd := m.saveCollapsedFolders()
+			return m, cmd
 		}
 		if m.focused == paneArticles && len(m.filteredArticles) > 0 {
 			m.focused = paneContent
@@ -1518,7 +1556,8 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case keyMatches(msg, m.keys.Space):
 		if m.focused == paneFeeds && m.toggleSelectedFolder() {
-			return m, nil
+			cmd := m.saveCollapsedFolders()
+			return m, cmd
 		}
 		return m, nil
 	}
@@ -1920,6 +1959,11 @@ func (m Model) handleSettingsScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setStatus("could not save settings: "+err.Error(), true)
 				return m, m.clearStatusCmd()
 			}
+			var foldersCmd tea.Cmd
+			if m.cfg.Display.RememberFolders && !previousConfig.Display.RememberFolders {
+				// Nothing was saved while this was off; start from what is on screen.
+				foldersCmd = m.saveCollapsedFolders()
+			}
 			summarizer, _ := ai.New(m.cfg.AI)
 			m.summarizer = summarizer
 			m.resetSourceClient()
@@ -1941,9 +1985,9 @@ func (m Model) handleSettingsScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			bgCmd := m.termBgCmd(m.styles.Theme.Bg)
 			if m.settings.omarchyBar != m.settings.omarchyBarWas {
-				return m, tea.Batch(m.loadFeedsCmd(), omarchyBarCmd(m.settings.omarchyBar), bgCmd)
+				return m, tea.Batch(m.loadFeedsCmd(), omarchyBarCmd(m.settings.omarchyBar), bgCmd, foldersCmd)
 			}
-			return m, tea.Batch(m.loadFeedsCmd(), bgCmd)
+			return m, tea.Batch(m.loadFeedsCmd(), bgCmd, foldersCmd)
 		}
 		m.overlay = overlayNone
 		if previewingTheme {
@@ -3557,11 +3601,14 @@ func (m *Model) closeSearch() {
 func (m *Model) openSearchResult(r db.SearchResult) tea.Cmd {
 	m.overlay = overlayNone
 
-	// The feed's folder may be collapsed, in which case it has no sidebar row.
+	// The feed's folder (or Uncategorized, folder 0) may be collapsed, in which
+	// case it has no sidebar row.
+	var saveCmd tea.Cmd
 	if m.sidebarRowForFeed(r.FeedID) < 0 {
-		if feed := m.feedByID(r.FeedID); feed != nil && feed.FolderID != 0 {
+		if feed := m.feedByID(r.FeedID); feed != nil && m.collapsedFolders[feed.FolderID] {
 			m.collapsedFolders[feed.FolderID] = false
 			m.rebuildSidebar()
+			saveCmd = m.saveCollapsedFolders()
 		}
 	}
 	idx := m.sidebarRowForFeed(r.FeedID)
@@ -3574,7 +3621,7 @@ func (m *Model) openSearchResult(r db.SearchResult) tea.Cmd {
 	m.pendingArticleID = r.ID
 	m.articleCursor = 0
 	m.listOffset = 0
-	return m.loadArticlesCmd(r.FeedID)
+	return tea.Batch(m.loadArticlesCmd(r.FeedID), saveCmd)
 }
 
 // sidebarRowForFeed returns the sidebar index of a feed row, or -1.
@@ -4791,6 +4838,20 @@ func (m *Model) toggleSelectedFolder() bool {
 	return true
 }
 
+// saveCollapsedFolders stores which folders are collapsed, when Settings asks
+// to remember them. Saving on each change, not on exit, survives a crash, and
+// saving here rather than in a command keeps quick toggles in order.
+func (m *Model) saveCollapsedFolders() tea.Cmd {
+	if m.db == nil || !m.cfg.Display.RememberFolders {
+		return nil
+	}
+	if err := m.db.SaveCollapsedFolders(m.collapsedFolders); err != nil {
+		m.setStatus("could not save collapsed folders: "+err.Error(), true)
+		return m.clearStatusCmd()
+	}
+	return nil
+}
+
 // applyFilter projects the loaded article slice for the article pane.
 //
 // Search is no longer part of this: it is a library-wide FTS query surfaced in
@@ -5039,6 +5100,26 @@ func (m Model) statusLine(left, right string) string {
 	return m.padRightWithStatusBarBG(left, leftW) + m.statusBarSpaceFill(gap) + right
 }
 
+// pausedMarker tags a feed or folder whose background refresh is paused. It
+// rides in the badge slot so a long title cannot truncate it away.
+const pausedMarker = "paused"
+
+func joinBadge(mark, badge string) string {
+	if badge == "" {
+		return mark
+	}
+	return mark + " " + badge
+}
+
+func (m Model) folderPaused(folderID int64) bool {
+	for _, folder := range m.folders {
+		if folder.ID == folderID {
+			return folder.Paused
+		}
+	}
+	return false
+}
+
 func renderFeedRow(prefix, title, badge string, width int) string {
 	prefixW := lipgloss.Width(prefix)
 	badgeW := lipgloss.Width(badge)
@@ -5247,7 +5328,13 @@ func (m Model) renderFolderHeader(folderID int64, selected bool, width int) stri
 	}
 	badge := ""
 	if unread := m.folderUnreadCount(folderID); unread > 0 {
-		badge = m.folderBadgeStyle(folderID, selected).Render(fmt.Sprintf("(%d)", unread))
+		badge = fmt.Sprintf("(%d)", unread)
+	}
+	if m.folderPaused(folderID) {
+		badge = joinBadge(pausedMarker, badge)
+	}
+	if badge != "" {
+		badge = m.folderBadgeStyle(folderID, selected).Render(badge)
 	}
 	row := renderFeedRow(icon, label, badge, width)
 	style := m.folderHeaderStyle(folderID, selected)
@@ -5257,7 +5344,14 @@ func (m Model) renderFolderHeader(folderID int64, selected bool, width int) stri
 func (m Model) renderSidebarFeedRow(feed db.Feed, selected bool, width int) string {
 	badge := ""
 	if feed.UnreadCount > 0 {
-		badge = m.feedBadgeStyle(feed, selected).Render(fmt.Sprintf("(%d)", feed.UnreadCount))
+		badge = fmt.Sprintf("(%d)", feed.UnreadCount)
+	}
+	// A feed paused only through its folder is covered by the folder's mark.
+	if feed.Paused {
+		badge = joinBadge(pausedMarker, badge)
+	}
+	if badge != "" {
+		badge = m.feedBadgeStyle(feed, selected).Render(badge)
 	}
 
 	prefix := "    "

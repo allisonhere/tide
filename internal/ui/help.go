@@ -87,6 +87,7 @@ func renderHelp(width int, styles Styles, keys KeyMap) string {
 				{keys.Left.Help().Key, "from field start, back to left list"},
 				{keys.Edit.Help().Key, "edit local feed or GReader settings"},
 				{keys.Move.Help().Key, "move feed to a folder"},
+				{keys.Pause.Help().Key, "pause/resume background refresh of the feed or folder"},
 				{keys.Delete.Help().Key, "delete selected local feed"},
 				bind(keys.Import),
 				bind(keys.Export),
