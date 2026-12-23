@@ -2,11 +2,16 @@
 
 ## Current branch: feed-pause
 
-Latest release: v1.4.3. Feed pausing (#18) is on `feed-pause` and not yet released.
+Latest release: v1.4.4. Remembered collapsed folders (#21) are not yet released.
 
 ## What's working
 
 ### Unreleased
+- **Remembered collapsed folders** (#21; `Model.saveCollapsedFolders`, `db.SaveCollapsedFolders`):
+  every collapse or expand is written to `collapsed_folders` (database schema 20; id 0 is
+  Uncategorized) and read back in `NewModel`. `display.remember_folders` turns it off.
+
+### v1.4.4
 - **Feed pausing** (#18; `db.SetFeedPaused` / `SetFolderPaused`, `FeedManager.pauseFeedCmd` /
   `pauseFolderCmd`): `p` in the feed manager. Database schema 19 adds `paused` to `feeds` and
   `folders`; `Feed.RefreshPaused` combines a feed's own flag with its folder's. Bulk refreshes skip

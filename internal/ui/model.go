@@ -311,6 +311,13 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 			coverages = stored
 		}
 	}
+	collapsed := map[int64]bool{}
+	if database != nil && cfg.Display.RememberFolders {
+		// On failure every folder starts expanded.
+		if stored, err := database.CollapsedFolders(); err == nil {
+			collapsed = stored
+		}
+	}
 
 	m := Model{
 		db:                    database,
@@ -328,7 +335,7 @@ func NewModel(database *db.DB, cfg config.Config, currentVersion string, preview
 		searchInput:           si,
 		spinner:               sp,
 		refreshing:            make(map[int64]bool),
-		collapsedFolders:      map[int64]bool{},
+		collapsedFolders:      collapsed,
 		mdConverter:           md.NewConverter("", true, nil),
 		greaderStreams:        map[int64]string{},
 		firstLoad:             true,
@@ -1348,7 +1355,8 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case keyMatches(msg, m.keys.Enter):
 		if m.focused == paneFeeds && m.toggleSelectedFolder() {
-			return m, nil
+			cmd := m.saveCollapsedFolders()
+			return m, cmd
 		}
 		if m.focused == paneArticles && len(m.filteredArticles) > 0 {
 			m.focused = paneContent
@@ -1548,7 +1556,8 @@ func (m Model) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case keyMatches(msg, m.keys.Space):
 		if m.focused == paneFeeds && m.toggleSelectedFolder() {
-			return m, nil
+			cmd := m.saveCollapsedFolders()
+			return m, cmd
 		}
 		return m, nil
 	}
@@ -1950,6 +1959,11 @@ func (m Model) handleSettingsScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.setStatus("could not save settings: "+err.Error(), true)
 				return m, m.clearStatusCmd()
 			}
+			var foldersCmd tea.Cmd
+			if m.cfg.Display.RememberFolders && !previousConfig.Display.RememberFolders {
+				// Nothing was saved while this was off; start from what is on screen.
+				foldersCmd = m.saveCollapsedFolders()
+			}
 			summarizer, _ := ai.New(m.cfg.AI)
 			m.summarizer = summarizer
 			m.resetSourceClient()
@@ -1971,9 +1985,9 @@ func (m Model) handleSettingsScreen(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			bgCmd := m.termBgCmd(m.styles.Theme.Bg)
 			if m.settings.omarchyBar != m.settings.omarchyBarWas {
-				return m, tea.Batch(m.loadFeedsCmd(), omarchyBarCmd(m.settings.omarchyBar), bgCmd)
+				return m, tea.Batch(m.loadFeedsCmd(), omarchyBarCmd(m.settings.omarchyBar), bgCmd, foldersCmd)
 			}
-			return m, tea.Batch(m.loadFeedsCmd(), bgCmd)
+			return m, tea.Batch(m.loadFeedsCmd(), bgCmd, foldersCmd)
 		}
 		m.overlay = overlayNone
 		if previewingTheme {
@@ -3587,11 +3601,14 @@ func (m *Model) closeSearch() {
 func (m *Model) openSearchResult(r db.SearchResult) tea.Cmd {
 	m.overlay = overlayNone
 
-	// The feed's folder may be collapsed, in which case it has no sidebar row.
+	// The feed's folder (or Uncategorized, folder 0) may be collapsed, in which
+	// case it has no sidebar row.
+	var saveCmd tea.Cmd
 	if m.sidebarRowForFeed(r.FeedID) < 0 {
-		if feed := m.feedByID(r.FeedID); feed != nil && feed.FolderID != 0 {
+		if feed := m.feedByID(r.FeedID); feed != nil && m.collapsedFolders[feed.FolderID] {
 			m.collapsedFolders[feed.FolderID] = false
 			m.rebuildSidebar()
+			saveCmd = m.saveCollapsedFolders()
 		}
 	}
 	idx := m.sidebarRowForFeed(r.FeedID)
@@ -3604,7 +3621,7 @@ func (m *Model) openSearchResult(r db.SearchResult) tea.Cmd {
 	m.pendingArticleID = r.ID
 	m.articleCursor = 0
 	m.listOffset = 0
-	return m.loadArticlesCmd(r.FeedID)
+	return tea.Batch(m.loadArticlesCmd(r.FeedID), saveCmd)
 }
 
 // sidebarRowForFeed returns the sidebar index of a feed row, or -1.
@@ -4819,6 +4836,20 @@ func (m *Model) toggleSelectedFolder() bool {
 		}
 	}
 	return true
+}
+
+// saveCollapsedFolders stores which folders are collapsed, when Settings asks
+// to remember them. Saving on each change, not on exit, survives a crash, and
+// saving here rather than in a command keeps quick toggles in order.
+func (m *Model) saveCollapsedFolders() tea.Cmd {
+	if m.db == nil || !m.cfg.Display.RememberFolders {
+		return nil
+	}
+	if err := m.db.SaveCollapsedFolders(m.collapsedFolders); err != nil {
+		m.setStatus("could not save collapsed folders: "+err.Error(), true)
+		return m.clearStatusCmd()
+	}
+	return nil
 }
 
 // applyFilter projects the loaded article slice for the article pane.

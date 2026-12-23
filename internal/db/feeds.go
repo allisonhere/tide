@@ -257,6 +257,46 @@ func (db *DB) ReorderFolder(id int64, position int) error {
 	return err
 }
 
+// CollapsedFolders returns the folders last saved as collapsed. ID 0 is the
+// Uncategorized group.
+func (db *DB) CollapsedFolders() (map[int64]bool, error) {
+	rows, err := db.Query(`SELECT folder_id FROM collapsed_folders`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	collapsed := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		collapsed[id] = true
+	}
+	return collapsed, rows.Err()
+}
+
+// SaveCollapsedFolders replaces the saved set with the folders marked true.
+func (db *DB) SaveCollapsedFolders(collapsed map[int64]bool) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM collapsed_folders`); err != nil {
+		return err
+	}
+	for id, on := range collapsed {
+		if !on {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO collapsed_folders(folder_id) VALUES (?)`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // SetFeedPaused pauses or resumes background and bulk refreshes of a feed.
 func (db *DB) SetFeedPaused(id int64, paused bool) error {
 	_, err := db.Exec(`UPDATE feeds SET paused = ? WHERE id = ?`, paused, id)

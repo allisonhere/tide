@@ -132,6 +132,21 @@ func TestSearchOpenResultExpandsCollapsedFolder(t *testing.T) {
 	}
 }
 
+// Uncategorized is folder 0 and collapses like any other folder.
+func TestSearchOpenResultExpandsCollapsedUncategorized(t *testing.T) {
+	m := searchModel(t)
+	m.collapsedFolders[0] = true
+	m.rebuildSidebar()
+
+	m.searchResults = []db.SearchResult{result(7, 2, "Hidden away", "Feed Two")}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	got := next.(Model)
+
+	if feed := got.selectedFeed(); feed == nil || feed.ID != 2 {
+		t.Fatalf("expected feed 2 selected after expanding, got %+v", feed)
+	}
+}
+
 // Unread-only would otherwise hide the very article the user chose to open.
 func TestSelectPendingArticleLiftsUnreadOnly(t *testing.T) {
 	m := searchModel(t)

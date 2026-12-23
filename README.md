@@ -385,6 +385,7 @@ Display options, grouped as **Appearance**, **Panes**, **Reading** and **Behavio
 - Toggle mark-read-on-focus
 - Toggle the content focus line
 - Start feeds in unread-only mode
+- Remember which folders are collapsed when Tide restarts (`display.remember_folders`, on by default); off starts with every folder expanded
 - Select any built-in theme, with custom background, foreground, and accent colors for VT52/VT100
 - Set the article reading width (`0` means no limit)
 - Toggle actionable article links (shows a `LINKS` block in content pane)
@@ -582,6 +583,7 @@ mark_read_on_open = true
 mark_read_on_focus = false
 focus_line = true
 default_unread_only = false
+remember_folders = true   # keep folders collapsed across restarts
 actionable_links = false
 filter_links = false
 article_images = false
@@ -789,7 +791,8 @@ both, each row names its feed beside the date.
 - `f` refreshes the folder's feeds, or every local feed from All Unread
 - `R` marks a folder read; on All Unread it marks everything read, and asks for
   a second `R` first because that is hard to undo
-- `Enter` / `Space` still collapse a folder, and keep its list showing
+- `Enter` / `Space` still collapse a folder, and keep its list showing; Tide
+  remembers collapsed folders when it restarts
 
 Both cover local feeds only; Google Reader / FreshRSS feeds are fetched live per
 feed and appear only under their own rows.

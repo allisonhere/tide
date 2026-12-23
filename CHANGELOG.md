@@ -7,6 +7,19 @@ bundled into the app: Settings → Changelog.
 
 ### Added
 
+- Folders stay collapsed or expanded across restarts, including Uncategorized. To start with every
+  folder expanded, turn off **Settings → Display → Remember collapsed folders**
+  (`display.remember_folders`). Suggested by @deutschem1 (#21).
+
+### Fixed
+
+- Opening a search result whose feed is in a collapsed Uncategorized group now expands the group
+  instead of saying the feed is no longer available.
+
+## v1.4.4
+
+### Added
+
 - Pause a feed or a whole folder with `p` in the feed manager (#18). The background refresh, `F`,
   `f` on a folder and `tide --refresh` skip it; `f` on the feed itself still fetches it. Paused
   feeds and folders are marked `paused` in the feed list. A folder's pause covers feeds added to it

@@ -46,6 +46,7 @@ type DisplayConfig struct {
 	MarkReadOnFocus          bool               `toml:"mark_read_on_focus"`
 	FocusLine                bool               `toml:"focus_line"`
 	DefaultUnreadOnly        bool               `toml:"default_unread_only"`
+	RememberFolders          bool               `toml:"remember_folders"` // keep folders collapsed across restarts
 	ActionableLinks          bool               `toml:"actionable_links"`
 	FilterLinks              bool               `toml:"filter_links"`
 	ArticleImages            bool               `toml:"article_images"`
@@ -119,6 +120,7 @@ func DefaultConfig() Config {
 			ArticlePaneHeightPercent: 40,
 			Density:                  "compact",
 			ConfirmQuit:              true,
+			RememberFolders:          true,
 		},
 		Feed: FeedConfig{
 			MaxBodyMiB:             10,

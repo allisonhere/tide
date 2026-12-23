@@ -70,7 +70,7 @@ func (db *DB) init() error {
 
 // latestSchemaVersion is the PRAGMA user_version a fully migrated database
 // reports. Bump it whenever a new migration block is added below.
-const latestSchemaVersion = 19
+const latestSchemaVersion = 20
 
 // migrateSchema applies incremental ALTER TABLE migrations tracked by
 // PRAGMA user_version so they are applied exactly once.
@@ -368,6 +368,19 @@ func (db *DB) migrateSchema() error {
 				if strings.HasPrefix(stmt, "ALTER TABLE") && strings.Contains(err.Error(), "duplicate column") {
 					continue
 				}
+				return err
+			}
+		}
+	}
+
+	if version < 20 {
+		// No reference to folders: id 0 is the Uncategorized group, which has
+		// no folders row.
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS collapsed_folders (folder_id INTEGER PRIMARY KEY)`,
+			`PRAGMA user_version=20`,
+		} {
+			if _, err := db.Exec(stmt); err != nil {
 				return err
 			}
 		}
